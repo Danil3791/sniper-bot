@@ -1,0 +1,5 @@
+aiogram
+ccxt
+matplotlib
+numpy
+pandas
