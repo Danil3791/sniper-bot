@@ -1,11 +1,13 @@
 import os
 import io
+import html
 import asyncio
 import json
 import logging
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Dict, List, Optional, Tuple
+
 import ccxt.async_support as ccxt
 import matplotlib
 matplotlib.use("Agg")
@@ -36,8 +38,9 @@ MAX_RR_RATIO = 2.1
 MIN_TP_PCT = 1.10
 MAX_TP_PCT = 1.65
 
-user_settings = {"deposit": 13.23, "start_deposit": 10.0, "risk_pct": 4.0}
-stats_data = {"wins": 4, "losses": 0, "total_pnl": 3.23}
+user_settings = {"deposit": 10.0, "start_deposit": 10.0, "risk_pct": 4.0}
+stats_data = {"wins": 0, "losses": 0, "total_pnl": 0.0}
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -47,14 +50,17 @@ last_direction_time: Dict[str, float] = {"LONG": 0.0, "SHORT": 0.0}
 active_trades: Dict[str, dict] = {}
 awaiting_coin_input = set()
 
+
 def is_authorized(user_id: int) -> bool:
     if not ALLOWED_IDS:
         return True
     return user_id in ALLOWED_IDS
 
+
 def is_entry_window() -> bool:
     now_local = datetime.now(LOCAL_TZ)
     return ENTRY_START_HOUR <= now_local.hour < ENTRY_END_HOUR
+
 
 def save_state():
     try:
@@ -64,12 +70,13 @@ def save_state():
             "stats_data": stats_data,
             "active_trades": active_trades,
             "sent_signals_cache": sent_signals_cache,
-            "last_direction_time": last_direction_time
+            "last_direction_time": last_direction_time,
         }
         with open(STATE_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
     except Exception as e:
         logging.error(f"Ошибка сохранения: {e}")
+
 
 def load_state():
     global subscribers, user_settings, stats_data, active_trades, sent_signals_cache, last_direction_time
@@ -90,27 +97,31 @@ def load_state():
         active_trades = data.get("active_trades", {})
         if "start_deposit" not in saved_settings:
             user_settings["start_deposit"] = 10.0
-        user_settings["deposit"] = round(user_settings["start_deposit"] + stats_data.get("total_pnl", 3.23), 2)
+        user_settings["deposit"] = round(user_settings["start_deposit"] + stats_data.get("total_pnl", 0.0), 2)
         save_state()
         logging.info(f"Восстановлено: {len(active_trades)} сделок, депозит {user_settings['deposit']}$.")
     except Exception as e:
         logging.error(f"Ошибка загрузки: {e}")
 
+
 def get_main_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="🚀 Искать быстрый сетап"), KeyboardButton(text="🔍 Анализ монеты")],
-            [KeyboardButton(text="📈 Активные сделки"), KeyboardButton(text="📊 Статистика (15 сделок)")],
-            [KeyboardButton(text="⚙️ Мой депозит и РМ")]
+            [KeyboardButton(text="📈 Активные сделки"), KeyboardButton(text="📊 Статистика сделок")],
+            [KeyboardButton(text="⚙️ Мой депозит и РМ")],
         ],
-        resize_keyboard=True
+        resize_keyboard=True,
     )
+
 
 def calc_ema(series: pd.Series, length: int) -> pd.Series:
     return series.ewm(span=length, adjust=False).mean()
 
+
 def calc_sma(series: pd.Series, length: int) -> pd.Series:
     return series.rolling(window=length).mean()
+
 
 def calc_rsi(series: pd.Series, length: int = 14) -> pd.Series:
     delta = series.diff()
@@ -121,10 +132,12 @@ def calc_rsi(series: pd.Series, length: int = 14) -> pd.Series:
     rs = avg_gain / avg_loss.replace(0, np.nan)
     return 100 - (100 / (1 + rs))
 
+
 def calc_atr(high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14) -> pd.Series:
     prev_close = close.shift(1)
     tr = pd.concat([high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1).max(axis=1)
     return tr.ewm(alpha=1 / length, min_periods=length, adjust=False).mean()
+
 
 def find_corridor_zones(df_1h: pd.DataFrame) -> Tuple[List[float], List[float], List[dict], List[dict]]:
     n = len(df_1h)
@@ -140,12 +153,17 @@ def find_corridor_zones(df_1h: pd.DataFrame) -> Tuple[List[float], List[float], 
     atr_1h = calc_atr(df_1h["high"], df_1h["low"], df_1h["close"], 14)
     demand_zones, supply_zones = [], []
     for i in range(12, n - 3):
-        c_open, c_high, c_low, c_close = float(df_1h["open"].iloc[i]), float(df_1h["high"].iloc[i]), float(df_1h["low"].iloc[i]), float(df_1h["close"].iloc[i])
+        c_open = float(df_1h["open"].iloc[i])
+        c_high = float(df_1h["high"].iloc[i])
+        c_low = float(df_1h["low"].iloc[i])
+        c_close = float(df_1h["close"].iloc[i])
         cur_atr = float(atr_1h.iloc[i]) if not np.isnan(atr_1h.iloc[i]) else (c_high - c_low)
         if cur_atr <= 0:
             continue
-        n1_close, n2_close = float(df_1h["close"].iloc[i + 1]), float(df_1h["close"].iloc[i + 2])
-        n2_low, n2_high = float(df_1h["low"].iloc[i + 2]), float(df_1h["high"].iloc[i + 2])
+        n1_close = float(df_1h["close"].iloc[i + 1])
+        n2_close = float(df_1h["close"].iloc[i + 2])
+        n2_low = float(df_1h["low"].iloc[i + 2])
+        n2_high = float(df_1h["high"].iloc[i + 2])
         impulse_up = max(n1_close, n2_close) - c_high
         has_bull_fvg = n2_low > c_high
         if c_close <= c_open and (impulse_up >= 1.15 * cur_atr or (has_bull_fvg and impulse_up >= 0.8 * cur_atr)):
@@ -166,7 +184,19 @@ def find_corridor_zones(df_1h: pd.DataFrame) -> Tuple[List[float], List[float], 
     supply_zones.sort(key=lambda z: z["idx"], reverse=True)
     return sorted(list(set(resistances))), sorted(list(set(supports)), reverse=True), demand_zones, supply_zones
 
-def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List[float], supports_1h: List[float], demand_zones: List[dict], supply_zones: List[dict], rsi_val: float, vol_ratio: float, closed_status: Optional[str] = None, preview_only: bool = False) -> bytes:
+
+def render_trade_chart(
+    df_chart: pd.DataFrame,
+    trade: dict,
+    resistances_1h: List[float],
+    supports_1h: List[float],
+    demand_zones: List[dict],
+    supply_zones: List[dict],
+    rsi_val: float,
+    vol_ratio: float,
+    closed_status: Optional[str] = None,
+    preview_only: bool = False,
+) -> bytes:
     plot_df = df_chart.iloc[-65:].reset_index(drop=True)
     n_candles = len(plot_df)
     fig, ax = plt.subplots(figsize=(11, 6.2), dpi=130)
@@ -178,7 +208,16 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
         o, h, l, c = row["open"], row["high"], row["low"], row["close"]
         color = "#089981" if c >= o else "#f23645"
         ax.plot([idx, idx], [l, h], color=color, linewidth=1.1, zorder=3)
-        ax.add_patch(patches.Rectangle((idx - 0.34, min(o, c)), 0.68, max(abs(c - o), (h - l) * 0.015), facecolor=color, edgecolor=color, zorder=4))
+        ax.add_patch(
+            patches.Rectangle(
+                (idx - 0.34, min(o, c)),
+                0.68,
+                max(abs(c - o), (h - l) * 0.015),
+                facecolor=color,
+                edgecolor=color,
+                zorder=4,
+            )
+        )
     if "EMA_9" in plot_df.columns:
         ax.plot(plot_df.index, plot_df["EMA_9"], color="#00e676", linewidth=1.2, alpha=0.9, zorder=5)
     if "EMA_21" in plot_df.columns:
@@ -199,7 +238,7 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
         right_edge = n_candles + 2
     elif closed_status and "ts" in plot_df.columns:
         matching = plot_df.index[plot_df["ts"] >= (trade["created_at"] * 1000.0 - 900_000)].tolist()
-        box_start_x = float(next(iter(matching))) if matching else max(0.0, n_candles - 12.0)
+        box_start_x = float(matching[0]) if matching else max(0.0, n_candles - 12.0)
         box_width = max(1.0, (n_candles - 0.5) - box_start_x)
         right_edge = n_candles + 2
     else:
@@ -209,12 +248,22 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
     for dz in demand_zones:
         if dz["high"] >= y_min and dz["low"] <= y_max:
             z_lo, z_hi = max(dz["low"], y_min), min(dz["high"], y_max)
-            ax.add_patch(patches.Rectangle((-1, z_lo), right_edge + 1, z_hi - z_lo, facecolor="#00bcd4", alpha=0.16, edgecolor="#00bcd4", linewidth=0.8, zorder=1))
+            ax.add_patch(
+                patches.Rectangle(
+                    (-1, z_lo), right_edge + 1, z_hi - z_lo,
+                    facecolor="#00bcd4", alpha=0.16, edgecolor="#00bcd4", linewidth=0.8, zorder=1,
+                )
+            )
             ax.text(0.5, (z_lo + z_hi) / 2.0, "DEMAND", color="#26c6da", fontsize=7.5, fontweight="bold", va="center", zorder=2)
     for sz in supply_zones:
         if sz["high"] >= y_min and sz["low"] <= y_max:
             z_lo, z_hi = max(sz["low"], y_min), min(sz["high"], y_max)
-            ax.add_patch(patches.Rectangle((-1, z_lo), right_edge + 1, z_hi - z_lo, facecolor="#ff9800", alpha=0.16, edgecolor="#ff9800", linewidth=0.8, zorder=1))
+            ax.add_patch(
+                patches.Rectangle(
+                    (-1, z_lo), right_edge + 1, z_hi - z_lo,
+                    facecolor="#ff9800", alpha=0.16, edgecolor="#ff9800", linewidth=0.8, zorder=1,
+                )
+            )
             ax.text(0.5, (z_lo + z_hi) / 2.0, "SUPPLY", color="#ffa726", fontsize=7.5, fontweight="bold", va="center", zorder=2)
     for res in resistances_1h:
         if y_min <= res <= y_max:
@@ -224,21 +273,50 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
             ax.axhline(sup, color="#2962ff", linestyle=":", linewidth=0.9, alpha=0.65, zorder=2)
     if preview_only:
         ax.axhline(trade["entry"], color="#29b6f6", linestyle="--", linewidth=1.3, zorder=6)
-        ax.text(0.5, trade["entry"], f" ТЕКУЩАЯ ЦЕНА: {trade['entry']} ", color="#ffffff", fontsize=8.5, fontweight="bold", va="bottom", bbox=dict(facecolor="#1e88e5", edgecolor="none", pad=1.5), zorder=7)
+        ax.text(
+            0.5, trade["entry"], f" ТЕКУЩАЯ ЦЕНА: {trade['entry']} ",
+            color="#ffffff", fontsize=8.5, fontweight="bold", va="bottom",
+            bbox=dict(facecolor="#1e88e5", edgecolor="none", pad=1.5), zorder=7,
+        )
         title_txt = f"BingX Futures · {trade['symbol']}/USDT · ОБЗОР СТРУКТУРЫ (EMA 9/21/50 + ЗОНЫ)"
     else:
-        ax.add_patch(patches.Rectangle((box_start_x, min(trade["entry"], trade["tp"])), box_width, abs(trade["tp"] - trade["entry"]), facecolor="#089981", alpha=0.22, edgecolor="none", zorder=2))
-        ax.add_patch(patches.Rectangle((box_start_x, min(trade["entry"], trade["sl"])), box_width, abs(trade["entry"] - trade["sl"]), facecolor="#f23645", alpha=0.22, edgecolor="none", zorder=2))
+        ax.add_patch(
+            patches.Rectangle(
+                (box_start_x, min(trade["entry"], trade["tp"])), box_width,
+                abs(trade["tp"] - trade["entry"]),
+                facecolor="#089981", alpha=0.22, edgecolor="none", zorder=2,
+            )
+        )
+        ax.add_patch(
+            patches.Rectangle(
+                (box_start_x, min(trade["entry"], trade["sl"])), box_width,
+                abs(trade["entry"] - trade["sl"]),
+                facecolor="#f23645", alpha=0.22, edgecolor="none", zorder=2,
+            )
+        )
         ax.hlines(trade["tp"], box_start_x, box_start_x + box_width, colors="#00e676", linewidth=2.4, zorder=6)
         ax.hlines(trade["sl"], box_start_x, box_start_x + box_width, colors="#ff1744", linewidth=2.4, zorder=6)
         ax.hlines(trade["entry"], box_start_x, box_start_x + box_width, colors="#b2b5be", linestyle="--", linewidth=1.3, zorder=6)
         va_tp = "bottom" if trade["direction"] == "LONG" else "top"
         va_sl = "top" if trade["direction"] == "LONG" else "bottom"
-        ax.text(box_start_x + 0.3, trade["tp"], f"TP: {trade['tp']} (+{trade['profit_usdt']:.2f}$)", color="#00e676", fontsize=8.5, fontweight="bold", va=va_tp, zorder=7)
-        ax.text(box_start_x + 0.3, trade["sl"], f"SL: {trade['sl']} (-{trade['risk_usdt']:.2f}$)", color="#ff5252", fontsize=8.5, fontweight="bold", va=va_sl, zorder=7)
-        ax.text(box_start_x + 0.3, trade["entry"], f"ENTRY: {trade['entry']}", color="#ffffff", fontsize=8, va="center", bbox=dict(facecolor="#2a2e39", edgecolor="none", pad=1.2), zorder=7)
+        ax.text(
+            box_start_x + 0.3, trade["tp"], f"TP: {trade['tp']} (+{trade['profit_usdt']:.2f}$)",
+            color="#00e676", fontsize=8.5, fontweight="bold", va=va_tp, zorder=7,
+        )
+        ax.text(
+            box_start_x + 0.3, trade["sl"], f"SL: {trade['sl']} (-{trade['risk_usdt']:.2f}$)",
+            color="#ff5252", fontsize=8.5, fontweight="bold", va=va_sl, zorder=7,
+        )
+        ax.text(
+            box_start_x + 0.3, trade["entry"], f"ENTRY: {trade['entry']}",
+            color="#ffffff", fontsize=8, va="center",
+            bbox=dict(facecolor="#2a2e39", edgecolor="none", pad=1.2), zorder=7,
+        )
         status_tag = f"  [{closed_status}]" if closed_status else ""
-        title_txt = f"BingX Futures · {trade['symbol']}/USDT (3-EMA Fan) · {trade['direction']} {trade['leverage']}x · RR 1:{trade['rr_ratio']}{status_tag}"
+        title_txt = (
+            f"BingX Futures · {trade['symbol']}/USDT (3-EMA Fan) · "
+            f"{trade['direction']} {trade['leverage']}x · RR 1:{trade['rr_ratio']}{status_tag}"
+        )
     ax.set_title(title_txt, color="#d1d4dc", fontsize=11.0, fontweight="bold", loc="left", pad=12)
     ax.yaxis.tick_right()
     ax.tick_params(axis="y", colors="#787b86", labelsize=8.5)
@@ -251,14 +329,23 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
     elif preview_only:
         footer_text = f"Режим обзора (без входа)  ·  Объем 15m: x{vol_ratio:.1f}  ·  RSI 15m: {rsi_val:.1f}  ·  Окно входов: 08:00–20:00"
     else:
-        footer_text = f"Сетап: {trade.get('setup_type', '3-EMA Fan')}  ·  Цель TP: {trade.get('tp_pct', 0):.2f}%  ·  Объем: x{vol_ratio:.1f}  ·  Вход: {trade['margin_usdt']}$ ({trade['leverage']}x)"
-    fig.text(0.5, 0.03, footer_text, ha="center", va="center", color="#d1d4dc", fontsize=9.2, fontweight="bold", bbox=dict(facecolor="#1e222d", edgecolor="#2a2e39", boxstyle="round,pad=0.55"))
+        footer_text = (
+            f"Сетап: {trade.get('setup_type', '3-EMA Fan')}  ·  "
+            f"Цель TP: {trade.get('tp_pct', 0):.2f}%  ·  Объем: x{vol_ratio:.1f}  ·  "
+            f"Вход: {trade['margin_usdt']}$ ({trade['leverage']}x)"
+        )
+    fig.text(
+        0.5, 0.03, footer_text, ha="center", va="center", color="#d1d4dc", fontsize=9.2,
+        fontweight="bold",
+        bbox=dict(facecolor="#1e222d", edgecolor="#2a2e39", boxstyle="round,pad=0.55"),
+    )
     plt.subplots_adjust(left=0.03, right=0.90, top=0.91, bottom=0.11)
     buf = io.BytesIO()
     plt.savefig(buf, format="png", facecolor=fig.get_facecolor())
     plt.close(fig)
     buf.seek(0)
     return buf.read()
+
 
 def calculate_smart_rm(exchange: ccxt.bingx, pair: str, entry: float, sl: float, deposit: float, risk_pct: float):
     limits = exchange.markets.get(pair, {}).get("limits", {})
@@ -285,15 +372,20 @@ def calculate_smart_rm(exchange: ccxt.bingx, pair: str, entry: float, sl: float,
     if min_amount > 0 and (required_pos_usdt / entry) < min_amount:
         return False, "Объем меньше мин. лота биржи", recommended_leverage, required_margin, required_pos_usdt, risk_usdt
     if required_pos_usdt < min_cost:
-        return False, f"Позиция ({required_pos_usdt:.2f}) меньше мин. ордера BingX ({min_cost})", recommended_leverage, required_margin, required_pos_usdt, risk_usdt
+        return False, f"Позиция ({required_pos_usdt:.2f}$) меньше мин. ордера BingX ({min_cost}$)", recommended_leverage, required_margin, required_pos_usdt, risk_usdt
     return True, "OK", recommended_leverage, required_margin, required_pos_usdt, risk_usdt
+
 
 def format_signal_message(t: dict, vol_ratio: float, rsi: float) -> str:
     icon = "🟢" if t["direction"] == "LONG" else "🔴"
     sl_pct = abs(t["entry"] - t["sl"]) / t["entry"] * 100
     tp_pct = abs(t["tp"] - t["entry"]) / t["entry"] * 100
     margin_pct = (t["margin_usdt"] / user_settings["deposit"]) * 100 if user_settings["deposit"] > 0 else 0
-    target_note = f"(строго перед зоной/уровнем {t['target_zone']})" if t["target_zone"] > 0 else "(быстрый импульс 1.35% по вееру EMA)"
+    target_note = (
+        f"(строго перед зоной/уровнем {t['target_zone']})"
+        if t["target_zone"] > 0
+        else "(быстрый импульс 1.35% по вееру EMA)"
+    )
     return (
         f"{icon} ВЕЕР 3-EMA + УРОВЕНЬ (БЫСТРЫЙ СКАЛЬП): {t['direction']} · {t['symbol']}/USDT\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -311,9 +403,10 @@ def format_signal_message(t: dict, vol_ratio: float, rsi: float) -> str:
         f"📊 Объем (15m): x{vol_ratio:.1f} · RSI (15m): {rsi:.1f}"
     )
 
+
 async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semaphore, manual_check: bool = False):
     async with semaphore:
-        symbol = next(iter(pair.split("/")))
+        symbol = pair.split("/")[0]
         try:
             ohlcv_1h = await exchange.fetch_ohlcv(pair, timeframe=TF_HTF, limit=120)
             if len(ohlcv_1h) < 50:
@@ -347,7 +440,7 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             c_low, c_high = float(curr_15m["low"]), float(curr_15m["high"])
             healthy_volume = 1.15 <= vol_ratio <= 6.0
             bull_fan = (c_close > ema9 > ema21) and (c_close > ema50) and (ema9 >= prev_ema9) and (ema21 >= prev_ema21)
-            touched_fan_bull = (min(c_low, float(prev_15m["low"]), float(pullback_win["low"].min())) <= ema21 + 0.25 * atr_15m)
+            touched_fan_bull = min(c_low, float(prev_15m["low"]), float(pullback_win["low"].min())) <= ema21 + 0.25 * atr_15m
             local_res = float(pullback_win["high"].max())
             is_fan_long = (
                 htf_bull and bull_fan and touched_fan_bull
@@ -355,7 +448,7 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                 and healthy_volume and (46 <= rsi_val <= 66)
             )
             bear_fan = (c_close < ema9 < ema21) and (c_close < ema50) and (ema9 <= prev_ema9) and (ema21 <= prev_ema21)
-            touched_fan_bear = (max(c_high, float(prev_15m["high"]), float(pullback_win["high"].max())) >= ema21 - 0.25 * atr_15m)
+            touched_fan_bear = max(c_high, float(prev_15m["high"]), float(pullback_win["high"].max())) >= ema21 - 0.25 * atr_15m
             local_sup = float(pullback_win["low"].min())
             is_fan_short = (
                 htf_bear and bear_fan and touched_fan_bear
@@ -370,13 +463,18 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                 swing_low = min(c_low, float(prev_15m["low"]), float(pullback_win["low"].min()))
                 sl = swing_low - (0.2 * atr_15m)
                 risk_dist = price - sl
-                close_walls = [r for r in resistances_1h if price < r < price * 1.0115] + [s["low"] for s in supply_zones if price < s["low"] < price * 1.0115]
+                close_walls = [r for r in resistances_1h if price < r < price * 1.0115] + [
+                    s["low"] for s in supply_zones if price < s["low"] < price * 1.0115
+                ]
                 if risk_dist <= 0 or close_walls:
                     reject_reason = "сверху сразу стена сопротивления (<1.15%)"
                 else:
-                    overhead = sorted([r for r in resistances_1h if r >= price * (1 + MIN_TP_PCT / 100.0)] + [s["low"] for s in supply_zones if s["low"] >= price * (1 + MIN_TP_PCT / 100.0)])
+                    overhead = sorted(
+                        [r for r in resistances_1h if r >= price * (1 + MIN_TP_PCT / 100.0)]
+                        + [s["low"] for s in supply_zones if s["low"] >= price * (1 + MIN_TP_PCT / 100.0)]
+                    )
                     if overhead:
-                        nearest_wall = next(iter(overhead))
+                        nearest_wall = overhead[0]
                         raw_tp = nearest_wall - (0.12 * atr_15m)
                         max_allowed_tp = price * (1 + MAX_TP_PCT / 100.0)
                         tp = min(raw_tp, max_allowed_tp)
@@ -395,13 +493,19 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                 swing_high = max(c_high, float(prev_15m["high"]), float(pullback_win["high"].max()))
                 sl = swing_high + (0.2 * atr_15m)
                 risk_dist = sl - price
-                close_walls = [s for s in supports_1h if price * 0.9885 < s < price] + [d["high"] for d in demand_zones if price * 0.9885 < d["high"] < price]
+                close_walls = [s for s in supports_1h if price * 0.9885 < s < price] + [
+                    d["high"] for d in demand_zones if price * 0.9885 < d["high"] < price
+                ]
                 if risk_dist <= 0 or close_walls:
                     reject_reason = "снизу сразу зона DEMAND (<1.15%)"
                 else:
-                    underfoot = sorted([s for s in supports_1h if s <= price * (1 - MIN_TP_PCT / 100.0)] + [d["high"] for d in demand_zones if d["high"] <= price * (1 - MIN_TP_PCT / 100.0)], reverse=True)
+                    underfoot = sorted(
+                        [s for s in supports_1h if s <= price * (1 - MIN_TP_PCT / 100.0)]
+                        + [d["high"] for d in demand_zones if d["high"] <= price * (1 - MIN_TP_PCT / 100.0)],
+                        reverse=True,
+                    )
                     if underfoot:
-                        nearest_wall = next(iter(underfoot))
+                        nearest_wall = underfoot[0]
                         raw_tp = nearest_wall + (0.12 * atr_15m)
                         min_allowed_tp = price * (1 - MAX_TP_PCT / 100.0)
                         tp = max(raw_tp, min_allowed_tp)
@@ -419,19 +523,33 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             res_fmt = [p_fmt(r) for r in resistances_1h]
             sup_fmt = [p_fmt(s) for s in supports_1h]
             if direction:
-                ok, rm_msg, lev, margin, pos_usdt, risk_usdt = calculate_smart_rm(exchange, pair, price, sl, user_settings["deposit"], user_settings["risk_pct"])
+                ok, rm_msg, lev, margin, pos_usdt, risk_usdt = calculate_smart_rm(
+                    exchange, pair, price, sl, user_settings["deposit"], user_settings["risk_pct"]
+                )
                 if ok:
                     trade = {
                         "id": f"{symbol}{direction}{int(time.time())}",
-                        "symbol": symbol, "direction": direction,
-                        "entry": p_fmt(price), "sl": p_fmt(sl), "tp": p_fmt(tp),
-                        "setup_type": setup_type, "target_zone": p_fmt(target_zone) if target_zone > 0 else 0.0,
-                        "tp_pct": round(tp_pct, 2), "rr_ratio": round(rr_ratio, 2),
-                        "leverage": lev, "margin_usdt": round(margin, 2), "pos_size_usdt": round(pos_usdt, 2),
-                        "risk_usdt": round(risk_usdt, 2), "profit_usdt": round(risk_usdt * rr_ratio, 2),
-                        "vol_ratio": round(vol_ratio, 2), "created_at": time.time()
+                        "symbol": symbol,
+                        "direction": direction,
+                        "entry": p_fmt(price),
+                        "sl": p_fmt(sl),
+                        "tp": p_fmt(tp),
+                        "setup_type": setup_type,
+                        "target_zone": p_fmt(target_zone) if target_zone > 0 else 0.0,
+                        "tp_pct": round(tp_pct, 2),
+                        "rr_ratio": round(rr_ratio, 2),
+                        "leverage": lev,
+                        "margin_usdt": round(margin, 2),
+                        "pos_size_usdt": round(pos_usdt, 2),
+                        "risk_usdt": round(risk_usdt, 2),
+                        "profit_usdt": round(risk_usdt * rr_ratio, 2),
+                        "vol_ratio": round(vol_ratio, 2),
+                        "created_at": time.time(),
                     }
-                    chart_bytes = await asyncio.to_thread(render_trade_chart, df_15m, trade, res_fmt, sup_fmt, demand_zones, supply_zones, rsi_val, vol_ratio, None, False)
+                    chart_bytes = await asyncio.to_thread(
+                        render_trade_chart, df_15m, trade, res_fmt, sup_fmt,
+                        demand_zones, supply_zones, rsi_val, vol_ratio, None, False,
+                    )
                     return trade, format_signal_message(trade, vol_ratio, rsi_val), chart_bytes
                 else:
                     reject_reason = f"не проходит по РМ ({rm_msg})"
@@ -439,10 +557,15 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                 tickers = await exchange.fetch_tickers([pair])
                 chg_24h = float(tickers.get(pair, {}).get("percentage") or 0.0)
                 chg_sign = "+" if chg_24h >= 0 else ""
-                below_walls = sorted([s for s in supports_1h if s < price] + [d["high"] for d in demand_zones if d["high"] < price], reverse=True)
-                above_walls = sorted([r for r in resistances_1h if r > price] + [s["low"] for s in supply_zones if s["low"] > price])
-                near_sup = next(iter(below_walls), price * 0.985)
-                near_res = next(iter(above_walls), price * 1.015)
+                below_walls = sorted(
+                    [s for s in supports_1h if s < price] + [d["high"] for d in demand_zones if d["high"] < price],
+                    reverse=True,
+                )
+                above_walls = sorted(
+                    [r for r in resistances_1h if r > price] + [s["low"] for s in supply_zones if s["low"] > price]
+                )
+                near_sup = below_walls[0] if below_walls else price * 0.985
+                near_res = above_walls[0] if above_walls else price * 1.015
                 dist_sup_pct = (price - near_sup) / price * 100.0
                 dist_res_pct = (near_res - price) / price * 100.0
                 if price > ema9 > ema21 and price > ema50:
@@ -455,14 +578,29 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                     fan_str = "Переплетение EMA 9/21/50 (боковик / смена фазы)"
                     dir_hint = "LONG" if htf_bull else "SHORT"
                     plan_text = f"Сейчас флэт: ждём раскрытия веера EMA по тренду 1H ({dir_hint}) — пока точка входа не сформирована."
-                why_no_entry = f"Причина пропуска авто-входа: {reject_reason}." if reject_reason else "Авто-вход сейчас не активен (ждём чистый ретест веера 3-EMA с объёмом)."
+                safe_reason = html.escape(reject_reason) if reject_reason else ""
+                why_no_entry = (
+                    f"Причина пропуска авто-входа: {safe_reason}."
+                    if safe_reason
+                    else "Авто-вход сейчас не активен (ждём чистый ретест веера 3-EMA с объёмом)."
+                )
                 preview_trade = {
-                    "symbol": symbol, "direction": "LONG" if htf_bull else "SHORT",
-                    "entry": p_fmt(price), "sl": p_fmt(price), "tp": p_fmt(price),
-                    "leverage": 10, "rr_ratio": 1.5, "profit_usdt": 0.0, "risk_usdt": 0.0,
-                    "margin_usdt": 0.0, "created_at": time.time()
+                    "symbol": symbol,
+                    "direction": "LONG" if htf_bull else "SHORT",
+                    "entry": p_fmt(price),
+                    "sl": p_fmt(price),
+                    "tp": p_fmt(price),
+                    "leverage": 10,
+                    "rr_ratio": 1.5,
+                    "profit_usdt": 0.0,
+                    "risk_usdt": 0.0,
+                    "margin_usdt": 0.0,
+                    "created_at": time.time(),
                 }
-                preview_chart = await asyncio.to_thread(render_trade_chart, df_15m, preview_trade, res_fmt, sup_fmt, demand_zones, supply_zones, rsi_val, vol_ratio, None, True)
+                preview_chart = await asyncio.to_thread(
+                    render_trade_chart, df_15m, preview_trade, res_fmt, sup_fmt,
+                    demand_zones, supply_zones, rsi_val, vol_ratio, None, True,
+                )
                 report = (
                     f"🔎 РАЗБОР МОНЕТЫ: {symbol}/USDT (24ч: {chg_sign}{chg_24h:.2f}%)\n"
                     f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -478,13 +616,29 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                 return None, report, preview_chart
             return None, "", None
         except Exception as e:
-            return (None, f"⚠️ Ошибка анализа {symbol}: {str(e)}", None) if manual_check else (None, "", None)
+            err_safe = html.escape(str(e))
+            return (None, f"⚠️ Ошибка анализа {symbol}: {err_safe}", None) if manual_check else (None, "", None)
+
 
 async def send_signal_with_chart(chat_id: int, text: str, chart_bytes: Optional[bytes], symbol: str, suffix: str = "setup"):
     if chart_bytes:
-        await bot.send_photo(chat_id=chat_id, photo=BufferedInputFile(chart_bytes, filename=f"{symbol}_{suffix}.png"), caption=text, parse_mode="HTML")
+        photo_file = BufferedInputFile(chart_bytes, filename=f"{symbol}_{suffix}.png")
+        if len(text) <= 980:
+            try:
+                await bot.send_photo(chat_id=chat_id, photo=photo_file, caption=text, parse_mode="HTML")
+                return
+            except Exception as e:
+                logging.warning(f"Фоллбэк отправки фото {symbol}: {e}")
+        await bot.send_photo(
+            chat_id=chat_id,
+            photo=BufferedInputFile(chart_bytes, filename=f"{symbol}_{suffix}.png"),
+            caption=f"📊 {symbol}/USDT",
+            parse_mode="HTML",
+        )
+        await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML")
     else:
         await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML")
+
 
 async def get_all_liquid_futures(exchange: ccxt.bingx) -> List[str]:
     await exchange.load_markets()
@@ -492,22 +646,33 @@ async def get_all_liquid_futures(exchange: ccxt.bingx) -> List[str]:
     valid_pairs = []
     for pair, market in exchange.markets.items():
         base = market.get("base", "")
-        if market.get("swap") and market.get("active") and market.get("quote") == "USDT" and pair.endswith(":USDT") and len(base) <= 9 and "2USD" not in base:
+        if (
+            market.get("swap") and market.get("active") and market.get("quote") == "USDT"
+            and pair.endswith(":USDT") and len(base) <= 9 and "2USD" not in base
+        ):
             quote_vol = float(tickers.get(pair, {}).get("quoteVolume") or 0.0)
             if quote_vol >= MIN_24H_VOLUME_USDT:
                 valid_pairs.append((pair, quote_vol))
     valid_pairs.sort(key=lambda x: x[1], reverse=True)
     return [p for p, _ in valid_pairs]
 
+
 async def scan_entire_market(chat_id: Optional[int] = None):
     if not is_entry_window():
         if chat_id:
             now_str = datetime.now(LOCAL_TZ).strftime("%H:%M")
-            await bot.send_message(chat_id, f"🌙 Сейчас {now_str} (Иркутск). Поиск новых входов открыт с 08:00 до 20:00.", parse_mode="HTML")
+            await bot.send_message(
+                chat_id, f"🌙 Сейчас {now_str} (Иркутск). Поиск новых входов открыт с 08:00 до 20:00.",
+                parse_mode="HTML",
+            )
         return
     if len(active_trades) >= MAX_OPEN_TRADES:
         if chat_id:
-            await bot.send_message(chat_id, f"🛡 Достигнут лимит сделок ({len(active_trades)}/{MAX_OPEN_TRADES}). См. «📈 Активные сделки».", parse_mode="HTML")
+            await bot.send_message(
+                chat_id,
+                f"🛡 Достигнут лимит сделок ({len(active_trades)}/{MAX_OPEN_TRADES}). См. «📈 Активные сделки».",
+                parse_mode="HTML",
+            )
         return
     exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
@@ -516,8 +681,11 @@ async def scan_entire_market(chat_id: Optional[int] = None):
         pairs = await get_all_liquid_futures(exchange)
         logging.info(f"Сканирование {len(pairs)} ТОП-ликвидных пар BingX (окно входов 08:00-20:00)...")
         results = await asyncio.gather(*[analyze_pair(exchange, pair, semaphore, manual_check=False) for pair in pairs])
-        valid_candidates = [r for r in results if r[0] is not None]
-        valid_candidates.sort(key=lambda r: r[0]["rr_ratio"] * min(r[0]["vol_ratio"], 3.5), reverse=True)
+        valid_candidates = [r for r in results if r and r[0] is not None]
+        valid_candidates.sort(
+            key=lambda r: r[0].get("rr_ratio", 1) * min(r[0].get("vol_ratio", 1), 3.5),
+            reverse=True,
+        )
         now = time.time()
         state_changed = False
         for trade, msg_text, chart_bytes in valid_candidates:
@@ -528,7 +696,10 @@ async def scan_entire_market(chat_id: Optional[int] = None):
             if cache_key in active_trades:
                 skipped_existing += 1
                 continue
-            if now - sent_signals_cache.get(cache_key, 0) < 5400 or now - last_direction_time.get(direction, 0.0) < SAME_SIDE_COOLDOWN_SEC:
+            if (
+                now - sent_signals_cache.get(cache_key, 0) < 5400
+                or now - last_direction_time.get(direction, 0.0) < SAME_SIDE_COOLDOWN_SEC
+            ):
                 continue
             found_new_signals += 1
             sent_signals_cache[cache_key] = now
@@ -544,14 +715,18 @@ async def scan_entire_market(chat_id: Optional[int] = None):
         if state_changed:
             save_state()
         if chat_id and found_new_signals == 0:
-            summary = f"🏁 Проверено {len(pairs)} топ-пар BingX. Новых сетапов нет ({skipped_existing} уже в работе)." if skipped_existing else f"🏁 Проверено {len(pairs)} топ-пар BingX. Чистого веера 3-EMA с ретестом сейчас нет."
+            if skipped_existing:
+                summary = f"🏁 Проверено {len(pairs)} топ-пар BingX. Новых сетапов нет ({skipped_existing} уже в работе)."
+            else:
+                summary = f"🏁 Проверено {len(pairs)} топ-пар BingX. Чистого веера 3-EMA с ретестом сейчас нет."
             await bot.send_message(chat_id, summary, parse_mode="HTML")
     except Exception as e:
         logging.error(f"Ошибка сканирования: {e}")
         if chat_id:
-            await bot.send_message(chat_id, f"⚠️ Ошибка сканирования: {str(e)}", parse_mode="HTML")
+            await bot.send_message(chat_id, f"⚠️ Ошибка сканирования: {html.escape(str(e))}", parse_mode="HTML")
     finally:
         await exchange.close()
+
 
 async def build_closed_chart_bytes(exchange: ccxt.bingx, pair: str, trade: dict, status_label: str) -> Optional[bytes]:
     for attempt in range(3):
@@ -569,98 +744,124 @@ async def build_closed_chart_bytes(exchange: ccxt.bingx, pair: str, trade: dict,
             p_fmt = lambda v: float(exchange.price_to_precision(pair, v))
             res_fmt, sup_fmt, demand_zones, supply_zones = [], [], [], []
             if len(ohlcv_1h) >= 50:
-                r_1h, s_1h, demand_zones, supply_zones = find_corridor_zones(pd.DataFrame(ohlcv_1h, columns=["ts", "open", "high", "low", "close", "vol"]))
+                r_1h, s_1h, demand_zones, supply_zones = find_corridor_zones(
+                    pd.DataFrame(ohlcv_1h, columns=["ts", "open", "high", "low", "close", "vol"])
+                )
                 res_fmt, sup_fmt = [p_fmt(r) for r in r_1h], [p_fmt(s) for s in s_1h]
-            return await asyncio.to_thread(render_trade_chart, df, trade, res_fmt, sup_fmt, demand_zones, supply_zones, rsi_now, 1.0, status_label, False)
+            return await asyncio.to_thread(
+                render_trade_chart, df, trade, res_fmt, sup_fmt,
+                demand_zones, supply_zones, rsi_now, 1.0, status_label, False,
+            )
         except Exception as e:
             logging.warning(f"Попытка {attempt + 1}/3 графика {trade['symbol']}: {e}")
             if attempt < 2:
                 await asyncio.sleep(1.5)
     return None
 
+
+async def check_and_process_trades(lookback_candles: int = 3):
+    if not active_trades:
+        return
+    exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
+    try:
+        await exchange.load_markets()
+        tickers = await exchange.fetch_tickers()
+        closed_keys = []
+        state_changed = False
+        for key, t in list(active_trades.items()):
+            pair = f"{t['symbol']}/USDT:USDT"
+            ticker = tickers.get(pair)
+            if not ticker or not ticker.get("last"):
+                continue
+            curr_price = float(ticker["last"])
+            high_check = low_check = curr_price
+            try:
+                for candle in await exchange.fetch_ohlcv(pair, timeframe="5m", limit=lookback_candles):
+                    if candle[0] / 1000.0 >= t["created_at"]:
+                        high_check = max(high_check, float(candle[2]))
+                        low_check = min(low_check, float(candle[3]))
+            except Exception:
+                pass
+            notify_text = closed_label = None
+            if t["direction"] == "LONG":
+                if low_check <= t["sl"]:
+                    stats_data["losses"] += 1
+                    stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
+                    user_settings["deposit"] = round(max(1.0, user_settings["deposit"] - t["risk_usdt"]), 2)
+                    closed_label = f"STOP-LOSS (-{t['risk_usdt']:.2f}$)"
+                    notify_text = (
+                        f"🛑 СРАБОТАЛ STOP-LOSS · {t['symbol']}/USDT (LONG)\n"
+                        f"• ТВХ: {t['entry']} → Мин: {low_check}\n"
+                        f"• Убыток: -{t['risk_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
+                    )
+                    closed_keys.append(key)
+                    state_changed = True
+                elif high_check >= t["tp"]:
+                    stats_data["wins"] += 1
+                    stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["profit_usdt"], 2)
+                    user_settings["deposit"] = round(user_settings["deposit"] + t["profit_usdt"], 2)
+                    closed_label = f"TAKE-PROFIT (+{t['profit_usdt']:.2f}$)"
+                    notify_text = (
+                        f"✅ ТЕЙК-ПРОФИТ ВЗЯТ (1:{t['rr_ratio']})! · {t['symbol']}/USDT (LONG)\n"
+                        f"• ТВХ: {t['entry']} → Макс: {high_check}\n"
+                        f"• Профит: +{t['profit_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
+                    )
+                    closed_keys.append(key)
+                    state_changed = True
+            elif t["direction"] == "SHORT":
+                if high_check >= t["sl"]:
+                    stats_data["losses"] += 1
+                    stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
+                    user_settings["deposit"] = round(max(1.0, user_settings["deposit"] - t["risk_usdt"]), 2)
+                    closed_label = f"STOP-LOSS (-{t['risk_usdt']:.2f}$)"
+                    notify_text = (
+                        f"🛑 СРАБОТАЛ STOP-LOSS · {t['symbol']}/USDT (SHORT)\n"
+                        f"• ТВХ: {t['entry']} → Макс: {high_check}\n"
+                        f"• Убыток: -{t['risk_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
+                    )
+                    closed_keys.append(key)
+                    state_changed = True
+                elif low_check <= t["tp"]:
+                    stats_data["wins"] += 1
+                    stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["profit_usdt"], 2)
+                    user_settings["deposit"] = round(user_settings["deposit"] + t["profit_usdt"], 2)
+                    closed_label = f"TAKE-PROFIT (+{t['profit_usdt']:.2f}$)"
+                    notify_text = (
+                        f"✅ ТЕЙК-ПРОФИТ ВЗЯТ (1:{t['rr_ratio']})! · {t['symbol']}/USDT (SHORT)\n"
+                        f"• ТВХ: {t['entry']} → Мин: {low_check}\n"
+                        f"• Профит: +{t['profit_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
+                    )
+                    closed_keys.append(key)
+                    state_changed = True
+            if notify_text and closed_label:
+                closed_chart = await build_closed_chart_bytes(exchange, pair, t, closed_label)
+                for sub_id in list(subscribers):
+                    try:
+                        await send_signal_with_chart(sub_id, notify_text, closed_chart, t["symbol"], "result")
+                    except Exception:
+                        pass
+        for k in closed_keys:
+            active_trades.pop(k, None)
+        if state_changed:
+            save_state()
+    except Exception as e:
+        logging.error(f"Ошибка трекера: {e}")
+    finally:
+        await exchange.close()
+
+
 async def track_active_trades():
     while True:
         await asyncio.sleep(TRACKER_INTERVAL_SEC)
-        if not active_trades:
-            continue
-        exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
-        try:
-            tickers = await exchange.fetch_tickers()
-            closed_keys = []
-            state_changed = False
-            for key, t in list(active_trades.items()):
-                pair = f"{t['symbol']}/USDT:USDT"
-                ticker = tickers.get(pair)
-                if not ticker or not ticker.get("last"):
-                    continue
-                curr_price = float(ticker["last"])
-                high_check = low_check = curr_price
-                try:
-                    for candle in await exchange.fetch_ohlcv(pair, timeframe="5m", limit=3):
-                        if candle[0] / 1000.0 >= t["created_at"]:
-                            high_check = max(high_check, float(candle[2]))
-                            low_check = min(low_check, float(candle[3]))
-                except Exception:
-                    pass
-                notify_text = closed_label = None
-                if t["direction"] == "LONG":
-                    if low_check <= t["sl"]:
-                        stats_data["losses"] += 1
-                        stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
-                        user_settings["deposit"] = round(max(1.0, user_settings["deposit"] - t["risk_usdt"]), 2)
-                        closed_label = f"STOP-LOSS (-{t['risk_usdt']:.2f}$)"
-                        notify_text = f"🛑 СРАБОТАЛ STOP-LOSS · {t['symbol']}/USDT (LONG)\n• ТВХ: {t['entry']} → Мин: {low_check}\n• Убыток: -{t['risk_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
-                        closed_keys.append(key)
-                        state_changed = True
-                    elif high_check >= t["tp"]:
-                        stats_data["wins"] += 1
-                        stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["profit_usdt"], 2)
-                        user_settings["deposit"] = round(user_settings["deposit"] + t["profit_usdt"], 2)
-                        closed_label = f"TAKE-PROFIT (+{t['profit_usdt']:.2f}$)"
-                        notify_text = f"✅ ТЕЙК-ПРОФИТ ВЗЯТ (1:{t['rr_ratio']})! · {t['symbol']}/USDT (LONG)\n• ТВХ: {t['entry']} → Макс: {high_check}\n• Профит: +{t['profit_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
-                        closed_keys.append(key)
-                        state_changed = True
-                elif t["direction"] == "SHORT":
-                    if high_check >= t["sl"]:
-                        stats_data["losses"] += 1
-                        stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
-                        user_settings["deposit"] = round(max(1.0, user_settings["deposit"] - t["risk_usdt"]), 2)
-                        closed_label = f"STOP-LOSS (-{t['risk_usdt']:.2f}$)"
-                        notify_text = f"🛑 СРАБОТАЛ STOP-LOSS · {t['symbol']}/USDT (SHORT)\n• ТВХ: {t['entry']} → Макс: {high_check}\n• Убыток: -{t['risk_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
-                        closed_keys.append(key)
-                        state_changed = True
-                    elif low_check <= t["tp"]:
-                        stats_data["wins"] += 1
-                        stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["profit_usdt"], 2)
-                        user_settings["deposit"] = round(user_settings["deposit"] + t["profit_usdt"], 2)
-                        closed_label = f"TAKE-PROFIT (+{t['profit_usdt']:.2f}$)"
-                        notify_text = f"✅ ТЕЙК-ПРОФИТ ВЗЯТ (1:{t['rr_ratio']})! · {t['symbol']}/USDT (SHORT)\n• ТВХ: {t['entry']} → Мин: {low_check}\n• Профит: +{t['profit_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
-                        closed_keys.append(key)
-                        state_changed = True
-                if notify_text and closed_label:
-                    closed_chart = await build_closed_chart_bytes(exchange, pair, t, closed_label)
-                    for sub_id in list(subscribers):
-                        try:
-                            await send_signal_with_chart(sub_id, notify_text, closed_chart, t["symbol"], "result")
-                        except Exception:
-                            pass
-            for k in closed_keys:
-                active_trades.pop(k, None)
-            if state_changed:
-                save_state()
-        except Exception as e:
-            logging.error(f"Ошибка трекера: {e}")
-        finally:
-            await exchange.close()
+        await check_and_process_trades(lookback_candles=3)
+
 
 async def background_scanner():
     while True:
-        try:
-            if subscribers and is_entry_window():
-                await scan_entire_market(chat_id=None)
-        except Exception as e:
-            logging.error(f"Ошибка в background_scanner: {e}")
+        if subscribers and is_entry_window():
+            await scan_entire_market(chat_id=None)
         await asyncio.sleep(SCAN_INTERVAL_SEC)
+
 
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
@@ -669,15 +870,20 @@ async def cmd_start(message: types.Message):
     subscribers.add(message.from_user.id)
     awaiting_coin_input.discard(message.from_user.id)
     save_state()
-    mode_now = "🟢 Активен (окно новых входов 08:00–20:00)" if is_entry_window() else "🌙 Ночной режим (пауза новых входов до 08:00)"
+    mode_now = (
+        "🟢 Активен (окно новых входов 08:00–20:00)"
+        if is_entry_window()
+        else "🌙 Ночной режим (пауза новых входов до 08:00)"
+    )
     await message.answer(
         f"🎯 Снайпер 3-EMA Веер (TP 1.1%–1.65% + Обзор) запущен!\n\n"
         f"• Статус сейчас: {mode_now}\n"
         f"• Сопровождение: строго до TP или SL (без БУ и без самозакрытия)\n"
         f"• Депозит: {user_settings['deposit']:.2f}$ · Риск: {user_settings['risk_pct']}%",
         reply_markup=get_main_keyboard(),
-        parse_mode="HTML"
+        parse_mode="HTML",
     )
+
 
 @dp.message(F.text == "🚀 Искать быстрый сетап")
 async def btn_scan_all(message: types.Message):
@@ -693,16 +899,21 @@ async def btn_scan_all(message: types.Message):
         now_str = datetime.now(LOCAL_TZ).strftime("%H:%M")
         await message.answer(
             f"🌙 Сейчас {now_str} (Иркутск). Поиск новых входов на паузе с 20:00 до 08:00.\n"
-            f"Уже открытые сделки продолжают вестись 24/7 строго до TP или SL.",
-            parse_mode="HTML"
+            f"Уже открытые сделки продолжают вестись строго до TP или SL.",
+            parse_mode="HTML",
         )
+
 
 @dp.message(F.text == "🔍 Анализ монеты")
 async def btn_ask_coin(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
     awaiting_coin_input.add(message.from_user.id)
-    await message.answer("✍️ Введите тикер монеты (например: SOL, ETH, ADA) — пришлю чистый график с веером 3-EMA и зонами:", parse_mode="HTML")
+    await message.answer(
+        "✍️ Введите тикер монеты (например: SOL, ETH, ADA) — пришлю чистый график с веером 3-EMA и зонами:",
+        parse_mode="HTML",
+    )
+
 
 @dp.message(F.text == "📈 Активные сделки")
 async def btn_active_trades(message: types.Message):
@@ -718,15 +929,22 @@ async def btn_active_trades(message: types.Message):
         lines = [f"📊 Сигналы на отслеживании ({len(active_trades)}/{MAX_OPEN_TRADES}):\n"]
         for t in active_trades.values():
             curr = float(tickers.get(f"{t['symbol']}/USDT:USDT", {}).get("last") or t["entry"])
-            pnl_pct = ((curr - t["entry"]) / t["entry"] * 100) if t["direction"] == "LONG" else ((t["entry"] - curr) / t["entry"] * 100)
+            if t["direction"] == "LONG":
+                pnl_pct = ((curr - t["entry"]) / t["entry"] * 100)
+            else:
+                pnl_pct = ((t["entry"] - curr) / t["entry"] * 100)
             pnl_usdt = t["pos_size_usdt"] * (pnl_pct / 100)
             sign = "+" if pnl_usdt >= 0 else ""
-            lines.append(f"• {t['symbol']} ({t['direction']} {t['leverage']}x · 1:{t['rr_ratio']}) · ТВХ: {t['entry']} → Сейчас: {curr} · PnL: {sign}{pnl_usdt:.2f}$")
+            lines.append(
+                f"• {t['symbol']} ({t['direction']} {t['leverage']}x · 1:{t['rr_ratio']}) · "
+                f"ТВХ: {t['entry']} → Сейчас: {curr} · PnL: {sign}{pnl_usdt:.2f}$"
+            )
         await message.answer("\n".join(lines), parse_mode="HTML")
     finally:
         await exchange.close()
 
-@dp.message(F.text == "📊 Статистика (15 сделок)")
+
+@dp.message(F.text.in_({"📊 Статистика сделок", "📊 Статистика (15 сделок)"}))
 async def btn_stats(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
@@ -736,15 +954,16 @@ async def btn_stats(message: types.Message):
     pnl = stats_data["total_pnl"]
     sign = "+" if pnl >= 0 else ""
     await message.answer(
-        f"📊 Статистика 3-EMA Снайпера ({total_closed}/15):\n\n"
+        f"📊 Статистика 3-EMA Снайпера (закрыто: {total_closed}):\n\n"
         f"• Тейк-профиты: {stats_data['wins']}\n"
         f"• Стоп-лоссы: {stats_data['losses']}\n"
         f"• Винрейт: {winrate:.1f}%\n"
         f"• Стартовый депозит: {user_settings['start_deposit']:.2f}$\n"
-        f"• Текущий депозит: {user_settings['deposit']:.2f} ({sign}{pnl:.2f}$)\n\n"
+        f"• Текущий депозит: {user_settings['deposit']:.2f}$ ({sign}{pnl:.2f}$)\n\n"
         f"Сбросить счет: /reset_stats",
-        parse_mode="HTML"
+        parse_mode="HTML",
     )
+
 
 @dp.message(Command("reset_stats"))
 async def cmd_reset_stats(message: types.Message):
@@ -756,7 +975,11 @@ async def cmd_reset_stats(message: types.Message):
     last_direction_time.update({"LONG": 0.0, "SHORT": 0.0})
     user_settings["deposit"] = user_settings["start_deposit"]
     save_state()
-    await message.answer(f"🔄 Статистика очищена, депозит возвращен к {user_settings['deposit']:.2f}$.", parse_mode="HTML")
+    await message.answer(
+        f"🔄 Статистика очищена, депозит возвращен к {user_settings['deposit']:.2f}$.",
+        parse_mode="HTML",
+    )
+
 
 @dp.message(F.text == "⚙️ Мой депозит и РМ")
 async def btn_rm_settings(message: types.Message):
@@ -767,10 +990,11 @@ async def btn_rm_settings(message: types.Message):
     await message.answer(
         f"💼 Настройки риск-менеджмента:\n"
         f"• Депозит: {user_settings['deposit']:.2f} USDT | Риск: {user_settings['risk_pct']}% ({risk_usd:.2f} USDT)\n"
-        f"• Окно новых входов: 08:00–20:00 (ведение сделок 24/7 до TP или SL)\n\n"
+        f"• Окно новых входов: 08:00–20:00 (ведение сделок строго до TP или SL)\n\n"
         f"Изменить: /set ДЕПОЗИТ РИСК_% (пример: /set 10 4)",
-        parse_mode="HTML"
+        parse_mode="HTML",
     )
+
 
 @dp.message(Command("set"))
 async def cmd_set(message: types.Message):
@@ -786,9 +1010,13 @@ async def cmd_set(message: types.Message):
             raise ValueError
         user_settings.update({"start_deposit": dep, "deposit": dep, "risk_pct": risk})
         save_state()
-        await message.answer(f"✅ Обновлено! Депозит: {dep:.2f}$, риск: {risk}% ({dep * risk / 100:.2f}$).", parse_mode="HTML")
+        await message.answer(
+            f"✅ Обновлено! Депозит: {dep:.2f}$, риск: {risk}% ({dep * risk / 100:.2f}$).",
+            parse_mode="HTML",
+        )
     except ValueError:
         await message.answer("⚠️ Введите корректные числа (депозит от 1$, риск от 0.5% до 25%).")
+
 
 @dp.message()
 async def handle_coin_query(message: types.Message):
@@ -797,7 +1025,10 @@ async def handle_coin_query(message: types.Message):
     if not message.text:
         return
     text_upper = message.text.strip().upper()
-    symbol = text_upper.replace("/USDT", "").replace("USDT", "") if len(text_upper) > 4 and text_upper.endswith("USDT") else text_upper
+    if len(text_upper) > 4 and text_upper.endswith("USDT"):
+        symbol = text_upper.replace("/USDT", "").replace("USDT", "")
+    else:
+        symbol = text_upper
     if not symbol.isalnum() or len(symbol) > 12:
         if message.from_user.id in awaiting_coin_input:
             await message.answer("⚠️ Введите тикер монеты латиницей, например: SOL или BTC.", parse_mode="HTML")
@@ -811,7 +1042,9 @@ async def handle_coin_query(message: types.Message):
         if pair not in exchange.markets:
             await wait_msg.edit_text(f"❌ Пара {symbol}/USDT не найдена на BingX.", parse_mode="HTML")
             return
-        trade, report, chart_bytes = await analyze_pair(exchange, pair, asyncio.Semaphore(1), manual_check=True)
+        trade, report, chart_bytes = await analyze_pair(
+            exchange, pair, asyncio.Semaphore(1), manual_check=True
+        )
         try:
             await wait_msg.delete()
         except Exception:
@@ -821,15 +1054,18 @@ async def handle_coin_query(message: types.Message):
         elif report:
             await message.answer(report, parse_mode="HTML")
     except Exception as e:
-        await message.answer(f"⚠️ Ошибка: {str(e)}", parse_mode="HTML")
+        await message.answer(f"⚠️ Ошибка: {html.escape(str(e))}", parse_mode="HTML")
     finally:
         await exchange.close()
 
+
 async def main():
     load_state()
+    await check_and_process_trades(lookback_candles=240)
     asyncio.create_task(background_scanner())
     asyncio.create_task(track_active_trades())
     await dp.start_polling(bot)
+
 
 if __name__ == "__main__":
     asyncio.run(main())
