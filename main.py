@@ -38,7 +38,8 @@ MAX_RR_RATIO = 2.1
 MIN_TP_PCT = 1.10
 MAX_TP_PCT = 1.65
 
-user_settings = {"deposit": 10.0, "start_deposit": 10.0, "risk_pct": 4.0}
+DEFAULT_USER_CFG = {"deposit": 13.56, "start_deposit": 10.0, "risk_pct": 4.0}
+user_configs: Dict[str, dict] = {}
 stats_data = {"wins": 0, "losses": 0, "total_pnl": 0.0}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -49,6 +50,19 @@ sent_signals_cache: Dict[str, float] = {}
 last_direction_time: Dict[str, float] = {"LONG": 0.0, "SHORT": 0.0}
 active_trades: Dict[str, dict] = {}
 awaiting_coin_input = set()
+
+
+def get_user_cfg(user_id: int) -> dict:
+    uid_str = str(user_id)
+    if uid_str not in user_configs:
+        user_configs[uid_str] = dict(DEFAULT_USER_CFG)
+    return user_configs[uid_str]
+
+
+def get_primary_cfg() -> dict:
+    for uid in sorted(subscribers):
+        return get_user_cfg(uid)
+    return dict(DEFAULT_USER_CFG)
 
 
 def is_authorized(user_id: int) -> bool:
@@ -66,7 +80,7 @@ def save_state():
     try:
         data = {
             "subscribers": list(subscribers),
-            "user_settings": user_settings,
+            "user_configs": user_configs,
             "stats_data": stats_data,
             "active_trades": active_trades,
             "sent_signals_cache": sent_signals_cache,
@@ -79,9 +93,11 @@ def save_state():
 
 
 def load_state():
-    global subscribers, user_settings, stats_data, active_trades, sent_signals_cache, last_direction_time
+    global subscribers, user_configs, stats_data, active_trades, sent_signals_cache, last_direction_time
     subscribers.update(ALLOWED_IDS)
     if not os.path.exists(STATE_FILE):
+        for uid in subscribers:
+            get_user_cfg(uid)
         save_state()
         return
     try:
@@ -89,17 +105,27 @@ def load_state():
             data = json.load(f)
         subscribers.update(data.get("subscribers", []))
         subscribers.update(ALLOWED_IDS)
-        saved_settings = data.get("user_settings", {})
-        user_settings.update(saved_settings)
         stats_data.update(data.get("stats_data", {}))
         sent_signals_cache = data.get("sent_signals_cache", {})
         last_direction_time.update(data.get("last_direction_time", {}))
         active_trades = data.get("active_trades", {})
-        if "start_deposit" not in saved_settings:
-            user_settings["start_deposit"] = 10.0
-        user_settings["deposit"] = round(user_settings["start_deposit"] + stats_data.get("total_pnl", 0.0), 2)
+        saved_configs = data.get("user_configs", {})
+        legacy_settings = data.get("user_settings")
+        if saved_configs:
+            user_configs.update(saved_configs)
+        elif legacy_settings:
+            base_dep = round(legacy_settings.get("start_deposit", 10.0) + stats_data.get("total_pnl", 0.0), 2)
+            base_cfg = {
+                "deposit": base_dep,
+                "start_deposit": legacy_settings.get("start_deposit", 10.0),
+                "risk_pct": legacy_settings.get("risk_pct", 4.0),
+            }
+            for uid in subscribers:
+                user_configs[str(uid)] = dict(base_cfg)
+        for uid in subscribers:
+            get_user_cfg(uid)
         save_state()
-        logging.info(f"Восстановлено: {len(active_trades)} сделок, депозит {user_settings['deposit']}$.")
+        logging.info(f"Восстановлено: {len(active_trades)} сделок, профилей: {len(user_configs)}.")
     except Exception as e:
         logging.error(f"Ошибка загрузки: {e}")
 
@@ -210,12 +236,8 @@ def render_trade_chart(
         ax.plot([idx, idx], [l, h], color=color, linewidth=1.1, zorder=3)
         ax.add_patch(
             patches.Rectangle(
-                (idx - 0.34, min(o, c)),
-                0.68,
-                max(abs(c - o), (h - l) * 0.015),
-                facecolor=color,
-                edgecolor=color,
-                zorder=4,
+                (idx - 0.34, min(o, c)), 0.68, max(abs(c - o), (h - l) * 0.015),
+                facecolor=color, edgecolor=color, zorder=4,
             )
         )
     if "EMA_9" in plot_df.columns:
@@ -299,14 +321,8 @@ def render_trade_chart(
         ax.hlines(trade["entry"], box_start_x, box_start_x + box_width, colors="#b2b5be", linestyle="--", linewidth=1.3, zorder=6)
         va_tp = "bottom" if trade["direction"] == "LONG" else "top"
         va_sl = "top" if trade["direction"] == "LONG" else "bottom"
-        ax.text(
-            box_start_x + 0.3, trade["tp"], f"TP: {trade['tp']} (+{trade['profit_usdt']:.2f}$)",
-            color="#00e676", fontsize=8.5, fontweight="bold", va=va_tp, zorder=7,
-        )
-        ax.text(
-            box_start_x + 0.3, trade["sl"], f"SL: {trade['sl']} (-{trade['risk_usdt']:.2f}$)",
-            color="#ff5252", fontsize=8.5, fontweight="bold", va=va_sl, zorder=7,
-        )
+        ax.text(box_start_x + 0.3, trade["tp"], f"TP: {trade['tp']}", color="#00e676", fontsize=8.5, fontweight="bold", va=va_tp, zorder=7)
+        ax.text(box_start_x + 0.3, trade["sl"], f"SL: {trade['sl']}", color="#ff5252", fontsize=8.5, fontweight="bold", va=va_sl, zorder=7)
         ax.text(
             box_start_x + 0.3, trade["entry"], f"ENTRY: {trade['entry']}",
             color="#ffffff", fontsize=8, va="center",
@@ -325,14 +341,13 @@ def render_trade_chart(
         ax.spines[spine].set_visible(False)
     ax.spines["right"].set_color("#2a2e39")
     if closed_status:
-        footer_text = f"ИТОГ: {closed_status}  ·  Депозит: {user_settings['deposit']:.2f}$  ·  RSI: {rsi_val:.1f}"
+        footer_text = f"ИТОГ: {closed_status}  ·  RR 1:{trade['rr_ratio']}  ·  RSI: {rsi_val:.1f}"
     elif preview_only:
         footer_text = f"Режим обзора (без входа)  ·  Объем 15m: x{vol_ratio:.1f}  ·  RSI 15m: {rsi_val:.1f}  ·  Окно входов: 08:00–20:00"
     else:
         footer_text = (
             f"Сетап: {trade.get('setup_type', '3-EMA Fan')}  ·  "
-            f"Цель TP: {trade.get('tp_pct', 0):.2f}%  ·  Объем: x{vol_ratio:.1f}  ·  "
-            f"Вход: {trade['margin_usdt']}$ ({trade['leverage']}x)"
+            f"Цель TP: {trade.get('tp_pct', 0):.2f}%  ·  Объем: x{vol_ratio:.1f}  ·  Плечо: {trade['leverage']}x"
         )
     fig.text(
         0.5, 0.03, footer_text, ha="center", va="center", color="#d1d4dc", fontsize=9.2,
@@ -376,11 +391,32 @@ def calculate_smart_rm(exchange: ccxt.bingx, pair: str, entry: float, sl: float,
     return True, "OK", recommended_leverage, required_margin, required_pos_usdt, risk_usdt
 
 
-def format_signal_message(t: dict, vol_ratio: float, rsi: float) -> str:
+def calc_personal_sizing(t: dict, cfg: dict) -> dict:
+    dep = float(cfg["deposit"])
+    rpct = float(cfg["risk_pct"])
+    sl_dist_pct = (abs(t["entry"] - t["sl"]) / t["entry"]) * 100.0
+    risk_usdt = round(dep * (rpct / 100.0), 2)
+    pos_usdt = round(risk_usdt / (sl_dist_pct / 100.0), 2) if sl_dist_pct > 0 else 0.0
+    lev = int(t["leverage"])
+    margin_usdt = round(pos_usdt / lev, 2) if lev > 0 else 0.0
+    profit_usdt = round(risk_usdt * float(t["rr_ratio"]), 2)
+    margin_pct = (margin_usdt / dep * 100.0) if dep > 0 else 0.0
+    return {
+        "deposit": dep,
+        "risk_pct": rpct,
+        "risk_usdt": risk_usdt,
+        "pos_usdt": pos_usdt,
+        "margin_usdt": margin_usdt,
+        "profit_usdt": profit_usdt,
+        "margin_pct": margin_pct,
+    }
+
+
+def format_signal_message(t: dict, vol_ratio: float, rsi: float, cfg: dict) -> str:
     icon = "🟢" if t["direction"] == "LONG" else "🔴"
     sl_pct = abs(t["entry"] - t["sl"]) / t["entry"] * 100
     tp_pct = abs(t["tp"] - t["entry"]) / t["entry"] * 100
-    margin_pct = (t["margin_usdt"] / user_settings["deposit"]) * 100 if user_settings["deposit"] > 0 else 0
+    s = calc_personal_sizing(t, cfg)
     target_note = (
         f"(строго перед зоной/уровнем {t['target_zone']})"
         if t["target_zone"] > 0
@@ -392,12 +428,12 @@ def format_signal_message(t: dict, vol_ratio: float, rsi: float) -> str:
         f"🧩 Сетап: {t['setup_type']}\n"
         f"📍 ТВХ: {t['entry']}\n"
         f"🛑 Stop-Loss: {t['sl']} (-{sl_pct:.2f}%)\n"
-        f"🎯 Take-Profit (1:{t['rr_ratio']}): {t['tp']} (+{tp_pct:.2f}% · +{t['profit_usdt']:.2f}$)\n"
+        f"🎯 Take-Profit (1:{t['rr_ratio']}): {t['tp']} (+{tp_pct:.2f}% · +{s['profit_usdt']:.2f}$)\n"
         f"🧭 Цель {target_note}\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"🛡 РМ (Депозит {user_settings['deposit']:.2f}$ · Риск {user_settings['risk_pct']}%):\n"
-        f"• Плечо: {t['leverage']}x · Маржа: {t['margin_usdt']}$ ({margin_pct:.1f}%)\n"
-        f"• Объем позы: {t['pos_size_usdt']}$ · Стоп: -{t['risk_usdt']}$\n"
+        f"🛡 РМ (Твой депозит {s['deposit']:.2f}$ · Риск {s['risk_pct']}%):\n"
+        f"• Плечо: {t['leverage']}x · Маржа: {s['margin_usdt']:.2f}$ ({s['margin_pct']:.1f}%)\n"
+        f"• Объем позы: {s['pos_usdt']:.2f}$ · Стоп: -{s['risk_usdt']:.2f}$\n"
         f"• Режим: строго до TP или SL (без БУ и самозакрытия)\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"📊 Объем (15m): x{vol_ratio:.1f} · RSI (15m): {rsi:.1f}"
@@ -523,8 +559,9 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             res_fmt = [p_fmt(r) for r in resistances_1h]
             sup_fmt = [p_fmt(s) for s in supports_1h]
             if direction:
+                ref_cfg = get_primary_cfg()
                 ok, rm_msg, lev, margin, pos_usdt, risk_usdt = calculate_smart_rm(
-                    exchange, pair, price, sl, user_settings["deposit"], user_settings["risk_pct"]
+                    exchange, pair, price, sl, ref_cfg["deposit"], ref_cfg["risk_pct"]
                 )
                 if ok:
                     trade = {
@@ -544,13 +581,14 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                         "risk_usdt": round(risk_usdt, 2),
                         "profit_usdt": round(risk_usdt * rr_ratio, 2),
                         "vol_ratio": round(vol_ratio, 2),
+                        "rsi_val": round(rsi_val, 1),
                         "created_at": time.time(),
                     }
                     chart_bytes = await asyncio.to_thread(
                         render_trade_chart, df_15m, trade, res_fmt, sup_fmt,
                         demand_zones, supply_zones, rsi_val, vol_ratio, None, False,
                     )
-                    return trade, format_signal_message(trade, vol_ratio, rsi_val), chart_bytes
+                    return trade, "", chart_bytes
                 else:
                     reject_reason = f"не проходит по РМ ({rm_msg})"
             if manual_check:
@@ -622,7 +660,7 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
 
 async def send_signal_with_chart(chat_id: int, text: str, chart_bytes: Optional[bytes], symbol: str, suffix: str = "setup"):
     if chart_bytes:
-        photo_file = BufferedInputFile(chart_bytes, filename=f"{symbol}_{suffix}.png")
+        photo_file = BufferedInputFile(chart_bytes, filename=f"{symbol}{suffix}.png")
         if len(text) <= 980:
             try:
                 await bot.send_photo(chat_id=chat_id, photo=photo_file, caption=text, parse_mode="HTML")
@@ -631,7 +669,7 @@ async def send_signal_with_chart(chat_id: int, text: str, chart_bytes: Optional[
                 logging.warning(f"Фоллбэк отправки фото {symbol}: {e}")
         await bot.send_photo(
             chat_id=chat_id,
-            photo=BufferedInputFile(chart_bytes, filename=f"{symbol}_{suffix}.png"),
+            photo=BufferedInputFile(chart_bytes, filename=f"{symbol}{suffix}.png"),
             caption=f"📊 {symbol}/USDT",
             parse_mode="HTML",
         )
@@ -688,7 +726,7 @@ async def scan_entire_market(chat_id: Optional[int] = None):
         )
         now = time.time()
         state_changed = False
-        for trade, msg_text, chart_bytes in valid_candidates:
+        for trade, _msg, chart_bytes in valid_candidates:
             if len(active_trades) >= MAX_OPEN_TRADES:
                 break
             direction = trade["direction"]
@@ -709,7 +747,10 @@ async def scan_entire_market(chat_id: Optional[int] = None):
             targets = [chat_id] if chat_id else list(subscribers)
             for sub_id in targets:
                 try:
-                    await send_signal_with_chart(sub_id, msg_text, chart_bytes, trade["symbol"], "setup")
+                    personal_text = format_signal_message(
+                        trade, trade.get("vol_ratio", 1.0), trade.get("rsi_val", 50.0), get_user_cfg(sub_id)
+                    )
+                    await send_signal_with_chart(sub_id, personal_text, chart_bytes, trade["symbol"], "setup")
                 except Exception as e:
                     logging.error(f"Ошибка отправки {sub_id}: {e}")
         if state_changed:
@@ -776,66 +817,54 @@ async def check_and_process_trades(lookback_candles: int = 3):
             curr_price = float(ticker["last"])
             high_check = low_check = curr_price
             try:
-                for candle in await exchange.fetch_ohlcv(pair, timeframe="5m", limit=lookback_candles):
+                candles = await exchange.fetch_ohlcv(pair, timeframe="5m", limit=lookback_candles)
+                for candle in candles:
                     if candle[0] / 1000.0 >= t["created_at"]:
                         high_check = max(high_check, float(candle[2]))
                         low_check = min(low_check, float(candle[3]))
             except Exception:
                 pass
-            notify_text = closed_label = None
+            outcome = None
+            hit_price = curr_price
             if t["direction"] == "LONG":
                 if low_check <= t["sl"]:
-                    stats_data["losses"] += 1
-                    stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
-                    user_settings["deposit"] = round(max(1.0, user_settings["deposit"] - t["risk_usdt"]), 2)
-                    closed_label = f"STOP-LOSS (-{t['risk_usdt']:.2f}$)"
-                    notify_text = (
-                        f"🛑 СРАБОТАЛ STOP-LOSS · {t['symbol']}/USDT (LONG)\n"
-                        f"• ТВХ: {t['entry']} → Мин: {low_check}\n"
-                        f"• Убыток: -{t['risk_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
-                    )
-                    closed_keys.append(key)
-                    state_changed = True
+                    outcome, hit_price = "LOSS", low_check
                 elif high_check >= t["tp"]:
-                    stats_data["wins"] += 1
-                    stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["profit_usdt"], 2)
-                    user_settings["deposit"] = round(user_settings["deposit"] + t["profit_usdt"], 2)
-                    closed_label = f"TAKE-PROFIT (+{t['profit_usdt']:.2f}$)"
-                    notify_text = (
-                        f"✅ ТЕЙК-ПРОФИТ ВЗЯТ (1:{t['rr_ratio']})! · {t['symbol']}/USDT (LONG)\n"
-                        f"• ТВХ: {t['entry']} → Макс: {high_check}\n"
-                        f"• Профит: +{t['profit_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
-                    )
-                    closed_keys.append(key)
-                    state_changed = True
+                    outcome, hit_price = "WIN", high_check
             elif t["direction"] == "SHORT":
                 if high_check >= t["sl"]:
-                    stats_data["losses"] += 1
-                    stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
-                    user_settings["deposit"] = round(max(1.0, user_settings["deposit"] - t["risk_usdt"]), 2)
-                    closed_label = f"STOP-LOSS (-{t['risk_usdt']:.2f}$)"
-                    notify_text = (
-                        f"🛑 СРАБОТАЛ STOP-LOSS · {t['symbol']}/USDT (SHORT)\n"
-                        f"• ТВХ: {t['entry']} → Макс: {high_check}\n"
-                        f"• Убыток: -{t['risk_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
-                    )
-                    closed_keys.append(key)
-                    state_changed = True
+                    outcome, hit_price = "LOSS", high_check
                 elif low_check <= t["tp"]:
+                    outcome, hit_price = "WIN", low_check
+            if outcome:
+                if outcome == "WIN":
                     stats_data["wins"] += 1
                     stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["profit_usdt"], 2)
-                    user_settings["deposit"] = round(user_settings["deposit"] + t["profit_usdt"], 2)
-                    closed_label = f"TAKE-PROFIT (+{t['profit_usdt']:.2f}$)"
-                    notify_text = (
-                        f"✅ ТЕЙК-ПРОФИТ ВЗЯТ (1:{t['rr_ratio']})! · {t['symbol']}/USDT (SHORT)\n"
-                        f"• ТВХ: {t['entry']} → Мин: {low_check}\n"
-                        f"• Профит: +{t['profit_usdt']:.2f}$ | Депозит: {user_settings['deposit']:.2f}$"
-                    )
-                    closed_keys.append(key)
-                    state_changed = True
-            if notify_text and closed_label:
+                    closed_label = "TAKE-PROFIT"
+                else:
+                    stats_data["losses"] += 1
+                    stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
+                    closed_label = "STOP-LOSS"
+                closed_keys.append(key)
+                state_changed = True
                 closed_chart = await build_closed_chart_bytes(exchange, pair, t, closed_label)
                 for sub_id in list(subscribers):
+                    cfg = get_user_cfg(sub_id)
+                    s = calc_personal_sizing(t, cfg)
+                    if outcome == "WIN":
+                        cfg["deposit"] = round(cfg["deposit"] + s["profit_usdt"], 2)
+                        notify_text = (
+                            f"✅ ТЕЙК-ПРОФИТ ВЗЯТ (1:{t['rr_ratio']})! · {t['symbol']}/USDT ({t['direction']})\n"
+                            f"• ТВХ: {t['entry']} → Цена: {hit_price}\n"
+                            f"• Профит: +{s['profit_usdt']:.2f}$ | Твой депозит: {cfg['deposit']:.2f}$"
+                        )
+                    else:
+                        cfg["deposit"] = round(max(1.0, cfg["deposit"] - s["risk_usdt"]), 2)
+                        notify_text = (
+                            f"🛑 СРАБОТАЛ STOP-LOSS · {t['symbol']}/USDT ({t['direction']})\n"
+                            f"• ТВХ: {t['entry']} → Цена: {hit_price}\n"
+                            f"• Убыток: -{s['risk_usdt']:.2f}$ | Твой депозит: {cfg['deposit']:.2f}$"
+                        )
                     try:
                         await send_signal_with_chart(sub_id, notify_text, closed_chart, t["symbol"], "result")
                     except Exception:
@@ -868,6 +897,7 @@ async def cmd_start(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
     subscribers.add(message.from_user.id)
+    cfg = get_user_cfg(message.from_user.id)
     awaiting_coin_input.discard(message.from_user.id)
     save_state()
     mode_now = (
@@ -879,10 +909,24 @@ async def cmd_start(message: types.Message):
         f"🎯 Снайпер 3-EMA Веер (TP 1.1%–1.65% + Обзор) запущен!\n\n"
         f"• Статус сейчас: {mode_now}\n"
         f"• Сопровождение: строго до TP или SL (без БУ и без самозакрытия)\n"
-        f"• Депозит: {user_settings['deposit']:.2f}$ · Риск: {user_settings['risk_pct']}%",
+        f"• Твой депозит: {cfg['deposit']:.2f}$ · Риск: {cfg['risk_pct']}%\n"
+        f"• Безопасная остановка сервера: /stop",
         reply_markup=get_main_keyboard(),
         parse_mode="HTML",
     )
+
+
+@dp.message(Command("stop"))
+async def cmd_stop(message: types.Message):
+    if not is_authorized(message.from_user.id):
+        return
+    save_state()
+    await message.answer(
+        "🛑 Состояние и балансы сохранены! Останавливаю бот для записи кэша в GitHub Actions...",
+        parse_mode="HTML",
+    )
+    await asyncio.sleep(1.0)
+    os._exit(0)
 
 
 @dp.message(F.text == "🚀 Искать быстрый сетап")
@@ -891,6 +935,7 @@ async def btn_scan_all(message: types.Message):
         return
     awaiting_coin_input.discard(message.from_user.id)
     subscribers.add(message.from_user.id)
+    get_user_cfg(message.from_user.id)
     save_state()
     if is_entry_window():
         await message.answer("⏳ Ищу быстрые сетапы по вееру 3-EMA (9/21/50) среди топ-пар...")
@@ -923,17 +968,19 @@ async def btn_active_trades(message: types.Message):
     if not active_trades:
         await message.answer("📭 Сейчас нет активных сигналов на отслеживании.")
         return
+    cfg = get_user_cfg(message.from_user.id)
     exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
     try:
         tickers = await exchange.fetch_tickers()
         lines = [f"📊 Сигналы на отслеживании ({len(active_trades)}/{MAX_OPEN_TRADES}):\n"]
         for t in active_trades.values():
             curr = float(tickers.get(f"{t['symbol']}/USDT:USDT", {}).get("last") or t["entry"])
+            s = calc_personal_sizing(t, cfg)
             if t["direction"] == "LONG":
                 pnl_pct = ((curr - t["entry"]) / t["entry"] * 100)
             else:
                 pnl_pct = ((t["entry"] - curr) / t["entry"] * 100)
-            pnl_usdt = t["pos_size_usdt"] * (pnl_pct / 100)
+            pnl_usdt = s["pos_usdt"] * (pnl_pct / 100)
             sign = "+" if pnl_usdt >= 0 else ""
             lines.append(
                 f"• {t['symbol']} ({t['direction']} {t['leverage']}x · 1:{t['rr_ratio']}) · "
@@ -949,18 +996,19 @@ async def btn_stats(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
     awaiting_coin_input.discard(message.from_user.id)
+    cfg = get_user_cfg(message.from_user.id)
     total_closed = stats_data["wins"] + stats_data["losses"]
     winrate = (stats_data["wins"] / total_closed * 100) if total_closed > 0 else 0.0
-    pnl = stats_data["total_pnl"]
-    sign = "+" if pnl >= 0 else ""
+    personal_pnl = round(cfg["deposit"] - cfg["start_deposit"], 2)
+    sign = "+" if personal_pnl >= 0 else ""
     await message.answer(
         f"📊 Статистика 3-EMA Снайпера (закрыто: {total_closed}):\n\n"
         f"• Тейк-профиты: {stats_data['wins']}\n"
         f"• Стоп-лоссы: {stats_data['losses']}\n"
         f"• Винрейт: {winrate:.1f}%\n"
-        f"• Стартовый депозит: {user_settings['start_deposit']:.2f}$\n"
-        f"• Текущий депозит: {user_settings['deposit']:.2f}$ ({sign}{pnl:.2f}$)\n\n"
-        f"Сбросить счет: /reset_stats",
+        f"• Твой стартовый депозит: {cfg['start_deposit']:.2f}$\n"
+        f"• Твой текущий депозит: {cfg['deposit']:.2f}$ ({sign}{personal_pnl:.2f}$)\n\n"
+        f"Сбросить твой счет: /reset_stats",
         parse_mode="HTML",
     )
 
@@ -969,14 +1017,11 @@ async def btn_stats(message: types.Message):
 async def cmd_reset_stats(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
-    stats_data.update({"wins": 0, "losses": 0, "total_pnl": 0.0})
-    active_trades.clear()
-    sent_signals_cache.clear()
-    last_direction_time.update({"LONG": 0.0, "SHORT": 0.0})
-    user_settings["deposit"] = user_settings["start_deposit"]
+    cfg = get_user_cfg(message.from_user.id)
+    cfg["deposit"] = cfg["start_deposit"]
     save_state()
     await message.answer(
-        f"🔄 Статистика очищена, депозит возвращен к {user_settings['deposit']:.2f}$.",
+        f"🔄 Твой личный депозит возвращен к {cfg['deposit']:.2f}$.",
         parse_mode="HTML",
     )
 
@@ -986,10 +1031,12 @@ async def btn_rm_settings(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
     awaiting_coin_input.discard(message.from_user.id)
-    risk_usd = user_settings["deposit"] * (user_settings["risk_pct"] / 100)
+    cfg = get_user_cfg(message.from_user.id)
+    risk_usd = cfg["deposit"] * (cfg["risk_pct"] / 100)
     await message.answer(
-        f"💼 Настройки риск-менеджмента:\n"
-        f"• Депозит: {user_settings['deposit']:.2f} USDT | Риск: {user_settings['risk_pct']}% ({risk_usd:.2f} USDT)\n"
+        f"💼 Твои личные настройки риск-менеджмента:\n"
+        f"• Депозит: {cfg['deposit']:.2f} USDT | Риск: {cfg['risk_pct']}% ({risk_usd:.2f} USDT)\n"
+        f"• Изменяются только для тебя (на второго участника не влияют)\n"
         f"• Окно новых входов: 08:00–20:00 (ведение сделок строго до TP или SL)\n\n"
         f"Изменить: /set ДЕПОЗИТ РИСК_% (пример: /set 10 4)",
         parse_mode="HTML",
@@ -1008,10 +1055,11 @@ async def cmd_set(message: types.Message):
         dep, risk = float(parts[1]), float(parts[2])
         if dep < 1 or not (0.5 <= risk <= 25.0):
             raise ValueError
-        user_settings.update({"start_deposit": dep, "deposit": dep, "risk_pct": risk})
+        cfg = get_user_cfg(message.from_user.id)
+        cfg.update({"start_deposit": dep, "deposit": dep, "risk_pct": risk})
         save_state()
         await message.answer(
-            f"✅ Обновлено! Депозит: {dep:.2f}$, риск: {risk}% ({dep * risk / 100:.2f}$).",
+            f"✅ Твой личный профиль обновлён! Депозит: {dep:.2f}$, риск: {risk}% ({dep * risk / 100:.2f}$).",
             parse_mode="HTML",
         )
     except ValueError:
