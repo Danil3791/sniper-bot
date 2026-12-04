@@ -403,9 +403,9 @@ def format_signal_message(t: dict, vol_ratio: float, rsi: float, cfg: dict) -> s
     tp_pct = abs(t["tp"] - t["entry"]) / t["entry"] * 100
     s = calc_personal_sizing(t, cfg)
     target_note = f"(строго перед зоной/уровнем {t['target_zone']})" if t["target_zone"] > 0 else "(быстрый импульс 1.35% по вееру EMA)"
-
+    
     return (
-        f"{icon} ВЕЕР 3-EMA + ТРЕНД ADX (СНАЙПЕР): {t['direction']} · {t['symbol']}/USDT\n"
+        f"{icon} ВЕЕР 3-EMA + ТРЕНД ADX (БАЛАНС): {t['direction']} · {t['symbol']}/USDT\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"🧩 Сетап: {t['setup_type']}\n"
         f"📍 ТВХ: {t['entry']}\n"
@@ -429,25 +429,23 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             ohlcv_1h = await exchange.fetch_ohlcv(pair, timeframe=TF_HTF, limit=120)
             if len(ohlcv_1h) < 50:
                 return None, f"❌ Недостаточно 1H свечей для {symbol}.", None
-
+            
             df_1h = pd.DataFrame(ohlcv_1h, columns=["ts", "open", "high", "low", "close", "vol"])
             df_1h["EMA_50_1H"] = calc_ema(df_1h["close"], 50)
             df_1h["RSI_1H"] = calc_rsi(df_1h["close"], 14)
-            df_1h["ADX_1H"] = calc_adx(df_1h["high"], df_1h["low"], df_1h["close"], 14)
-
+            
             ema50_1h_curr = float(df_1h["EMA_50_1H"].iloc[-2])
-            ema50_1h_prev = float(df_1h["EMA_50_1H"].iloc[-5])
-            htf_bull = (float(df_1h["close"].iloc[-2]) > ema50_1h_curr) and (ema50_1h_curr > ema50_1h_prev)
-            htf_bear = (float(df_1h["close"].iloc[-2]) < ema50_1h_curr) and (ema50_1h_curr < ema50_1h_prev)
+            ema50_1h_prev = float(df_1h["EMA_50_1H"].iloc[-4])
+            htf_bull = (float(df_1h["close"].iloc[-2]) > ema50_1h_curr) and (ema50_1h_curr >= ema50_1h_prev)
+            htf_bear = (float(df_1h["close"].iloc[-2]) < ema50_1h_curr) and (ema50_1h_curr <= ema50_1h_prev)
             rsi_1h_val = float(df_1h["RSI_1H"].iloc[-2])
-            adx_1h_val = float(df_1h["ADX_1H"].iloc[-2]) if not np.isnan(df_1h["ADX_1H"].iloc[-2]) else 0.0
-
+            
             resistances_1h, supports_1h, demand_zones, supply_zones = find_corridor_zones(df_1h)
-
+            
             ohlcv_15m = await exchange.fetch_ohlcv(pair, timeframe=TF_EXEC, limit=75)
             if len(ohlcv_15m) < 55:
                 return None, f"❌ Недостаточно 15m свечей для {symbol}.", None
-
+                
             df_15m = pd.DataFrame(ohlcv_15m, columns=["ts", "open", "high", "low", "close", "vol"])
             df_15m["EMA_9"] = calc_ema(df_15m["close"], 9)
             df_15m["EMA_21"] = calc_ema(df_15m["close"], 21)
@@ -456,60 +454,62 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             df_15m["ATR"] = calc_atr(df_15m["high"], df_15m["low"], df_15m["close"], 14)
             df_15m["ADX"] = calc_adx(df_15m["high"], df_15m["low"], df_15m["close"], 14)
             df_15m["VOL_SMA"] = calc_sma(df_15m["vol"], 20)
-
+            
             curr_15m, prev_15m = df_15m.iloc[-2], df_15m.iloc[-3]
             pullback_win = df_15m.iloc[-6:-2]
-            recent_win = df_15m.iloc[-14:-1]
+            recent_win = df_15m.iloc[-12:-1]
             price = float(df_15m.iloc[-1]["close"])
             vol_ratio = float(curr_15m["vol"] / curr_15m["VOL_SMA"]) if curr_15m["VOL_SMA"] > 0 else 1.0
-
+            
             rsi_val, atr_15m = float(curr_15m["RSI"]), float(curr_15m["ATR"])
             adx_15m = float(curr_15m["ADX"]) if not np.isnan(curr_15m["ADX"]) else 0.0
-
+            
             ema9, ema21, ema50 = float(curr_15m["EMA_9"]), float(curr_15m["EMA_21"]), float(curr_15m["EMA_50"])
             prev_ema9, prev_ema21 = float(prev_15m["EMA_9"]), float(prev_15m["EMA_21"])
-            ema50_slope_up = ema50 > float(df_15m["EMA_50"].iloc[-5])
-            ema50_slope_dn = ema50 < float(df_15m["EMA_50"].iloc[-5])
-
+            ema50_slope_up = ema50 >= float(df_15m["EMA_50"].iloc[-4])
+            ema50_slope_dn = ema50 <= float(df_15m["EMA_50"].iloc[-4])
+            
             p_fmt = lambda v: float(exchange.price_to_precision(pair, v))
             c_open, c_close = float(curr_15m["open"]), float(curr_15m["close"])
             c_low, c_high = float(curr_15m["low"]), float(curr_15m["high"])
-
-            healthy_volume = 1.15 <= vol_ratio <= 3.2
-            strong_trend = (adx_15m >= 24.0) and (adx_1h_val >= 19.0)
-            fan_spread_bull = (ema21 - ema50) >= (0.35 * atr_15m)
-            fan_spread_bear = (ema50 - ema21) >= (0.35 * atr_15m)
-
+            
+            healthy_volume = 1.15 <= vol_ratio <= 3.6
+            strong_trend = adx_15m >= 19.5
+            fan_spread_bull = (ema21 - ema50) >= (0.18 * atr_15m)
+            fan_spread_bear = (ema50 - ema21) >= (0.18 * atr_15m)
+            
             ema21_crosses = sum(1 for _, r in recent_win.iterrows() if r["low"] <= r["EMA_21"] <= r["high"])
             not_choppy = ema21_crosses <= 4
-
+            
             bull_fan = (c_close > ema9 > ema21) and (c_close > ema50) and (ema9 >= prev_ema9) and (ema21 >= prev_ema21) and ema50_slope_up and fan_spread_bull
             touched_fan_bull = min(c_low, float(prev_15m["low"]), float(pullback_win["low"].min())) <= ema21 + 0.25 * atr_15m
             local_res = float(pullback_win["high"].max())
+            
             is_fan_long = (htf_bull and strong_trend and not_choppy and bull_fan and touched_fan_bull and
                            c_close > c_open and c_close >= local_res and healthy_volume and
-                           (46 <= rsi_val <= 65) and (45.0 <= rsi_1h_val <= 67.0))
-
+                           (46 <= rsi_val <= 66) and (40.0 <= rsi_1h_val <= 72.0))
+            
             bear_fan = (c_close < ema9 < ema21) and (c_close < ema50) and (ema9 <= prev_ema9) and (ema21 <= prev_ema21) and ema50_slope_dn and fan_spread_bear
             touched_fan_bear = max(c_high, float(prev_15m["high"]), float(pullback_win["high"].max())) >= ema21 - 0.25 * atr_15m
             local_sup = float(pullback_win["low"].min())
+            
             is_fan_short = (htf_bear and strong_trend and not_choppy and bear_fan and touched_fan_bear and
                             c_close < c_open and c_close <= local_sup and healthy_volume and
-                            (35 <= rsi_val <= 54) and (33.0 <= rsi_1h_val <= 55.0))
-
+                            (34 <= rsi_val <= 54) and (28.0 <= rsi_1h_val <= 60.0))
+            
             if not (is_fan_long or is_fan_short) and not manual_check:
                 return None, "", None
-
+                
             direction, setup_type, reject_reason = None, "", ""
             sl = tp = target_zone = rr_ratio = tp_pct = 0.0
-
+            
             if is_fan_long:
                 inside_supply = any((s["low"] * 0.998) <= price <= (s["high"] * 1.002) for s in supply_zones)
                 swing_low = min(c_low, float(prev_15m["low"]), float(pullback_win["low"].min()))
                 sl = swing_low - (0.2 * atr_15m)
                 risk_dist = price - sl
                 close_walls = [r for r in resistances_1h if price < r < price * 1.0115] + [s["low"] for s in supply_zones if price < s["low"] < price * 1.0115]
-
+                
                 if inside_supply:
                     reject_reason = "цена уже внутри зоны SUPPLY (риск отбоя вниз)"
                 elif risk_dist <= 0 or close_walls:
@@ -533,14 +533,14 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                             tp = price + (risk_dist * MAX_RR_RATIO)
                             rr_ratio, tp_pct = MAX_RR_RATIO, (tp - price) / price * 100.0
                         direction, setup_type = "LONG", "Веер 3-EMA + Тренд ADX (Ретест вверх)"
-
+                        
             elif is_fan_short:
                 inside_demand = any((d["low"] * 0.998) <= price <= (d["high"] * 1.002) for d in demand_zones)
                 swing_high = max(c_high, float(prev_15m["high"]), float(pullback_win["high"].max()))
                 sl = swing_high + (0.2 * atr_15m)
                 risk_dist = sl - price
                 close_walls = [s for s in supports_1h if price * 0.9885 < s < price] + [d["high"] for d in demand_zones if price * 0.9885 < d["high"] < price]
-
+                
                 if inside_demand:
                     reject_reason = "цена уже внутри зоны DEMAND (риск отскока вверх)"
                 elif risk_dist <= 0 or close_walls:
@@ -564,10 +564,10 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                             tp = price - (risk_dist * MAX_RR_RATIO)
                             rr_ratio, tp_pct = MAX_RR_RATIO, (price - tp) / price * 100.0
                         direction, setup_type = "SHORT", "Веер 3-EMA + Тренд ADX (Прижатие вниз)"
-
+                        
             res_fmt = [p_fmt(r) for r in resistances_1h]
             sup_fmt = [p_fmt(s) for s in supports_1h]
-
+            
             if direction:
                 ref_cfg = get_primary_cfg()
                 ok, rm_msg, lev, margin, pos_usdt, risk_usdt = calculate_smart_rm(
@@ -589,7 +589,7 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                     return trade, "", chart_bytes
                 else:
                     reject_reason = f"не проходит по РМ ({rm_msg})"
-
+                    
             if manual_check:
                 tickers = await exchange.fetch_tickers([pair])
                 chg_24h = float(tickers.get(pair, {}).get("percentage") or 0.0)
@@ -600,9 +600,9 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                 near_res = next(iter(above_walls), price * 1.015)
                 dist_sup_pct = (price - near_sup) / price * 100.0
                 dist_res_pct = (near_res - price) / price * 100.0
-
-                if adx_15m < 24.0:
-                    fan_str = f"Слабый тренд / боковик (ADX: {adx_15m:.1f} < 24)"
+                
+                if adx_15m < 19.5:
+                    fan_str = f"Слабый тренд / боковик (ADX: {adx_15m:.1f} < 19.5)"
                     plan_text = "Сейчас пила / слабый импульс: фильтр ADX блокирует вход до появления направленного движения."
                 elif price > ema9 > ema21 and price > ema50:
                     fan_str = f"Раскрыт ВВЕРХ (ADX: {adx_15m:.1f})"
@@ -614,10 +614,10 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                     fan_str = f"Переплетение EMA 9/21/50 (ADX: {adx_15m:.1f})"
                     dir_hint = "LONG" if htf_bull else "SHORT"
                     plan_text = f"Сейчас флэт: ждём раскрытия веера EMA по тренду 1H ({dir_hint})."
-
+                    
                 safe_reason = html.escape(reject_reason) if reject_reason else ""
-                why_no_entry = f"Причина пропуска авто-входа: {safe_reason}." if safe_reason else "Авто-вход сейчас не активен (ждём тренд ADX >= 24 + чистый ретест веера 3-EMA)."
-
+                why_no_entry = f"Причина пропуска авто-входа: {safe_reason}." if safe_reason else "Авто-вход сейчас не активен (ждём тренд ADX >= 19.5 + чистый ретест веера 3-EMA)."
+                
                 preview_trade = {
                     "symbol": symbol, "direction": "LONG" if htf_bull else "SHORT",
                     "entry": p_fmt(price), "sl": p_fmt(price), "tp": p_fmt(price),
@@ -640,7 +640,7 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                     f"({why_no_entry})"
                 )
                 return None, report, preview_chart
-
+                
             return None, "", None
         except Exception as e:
             err_safe = html.escape(str(e))
@@ -698,6 +698,8 @@ async def scan_entire_market(chat_id: Optional[int] = None):
         pairs = await get_all_liquid_futures(exchange)
         logging.info(f"Сканирование {len(pairs)} ТОП-ликвидных пар BingX (окно входов 08:00-20:00)...")
         results = await asyncio.gather(*[analyze_pair(exchange, pair, semaphore, manual_check=False) for pair in pairs])
+        
+        # ИСПРАВЛЕНО: r - это кортеж (trade, msg, chart). Проверяем именно r[0].
         valid_candidates = [r for r in results if r and r[0] is not None]
         valid_candidates.sort(key=lambda r: r[0].get("rr_ratio", 1) * min(r[0].get("adx_val", 20) / 20.0, 2.0), reverse=True)
 
@@ -738,7 +740,7 @@ async def scan_entire_market(chat_id: Optional[int] = None):
             if skipped_existing:
                 summary = f"🏁 Проверено {len(pairs)} топ-пар BingX. Новых сетапов нет ({skipped_existing} уже в работе)."
             else:
-                summary = f"🏁 Проверено {len(pairs)} топ-пар BingX. Трендовых сетапов (ADX >= 24 + чистый веер) сейчас нет."
+                summary = f"🏁 Проверено {len(pairs)} топ-пар BingX. Трендовых сетапов (ADX >= 19.5 + чистый веер) сейчас нет."
             await bot.send_message(chat_id, summary, parse_mode="HTML")
 
     except Exception as e:
@@ -764,11 +766,9 @@ async def build_closed_chart_bytes(exchange: ccxt.bingx, pair: str, trade: dict,
             rsi_now = float(df["RSI"].iloc[-1]) if not np.isnan(df["RSI"].iloc[-1]) else 50.0
             p_fmt = lambda v: float(exchange.price_to_precision(pair, v))
             res_fmt, sup_fmt, demand_zones, supply_zones = [], [], [], []
-
             if len(ohlcv_1h) >= 50:
                 r_1h, s_1h, demand_zones, supply_zones = find_corridor_zones(pd.DataFrame(ohlcv_1h, columns=["ts", "open", "high", "low", "close", "vol"]))
                 res_fmt, sup_fmt = [p_fmt(r) for r in r_1h], [p_fmt(s) for s in s_1h]
-
             return await asyncio.to_thread(
                 render_trade_chart, df, trade, res_fmt, sup_fmt, demand_zones, supply_zones, rsi_now, 1.0, status_label, False
             )
@@ -799,6 +799,7 @@ async def check_and_process_trades(lookback_candles: int = 3):
 
             try:
                 candles = await exchange.fetch_ohlcv(pair, timeframe="5m", limit=lookback_candles)
+                # ИСПРАВЛЕНО: индекс 0 - время, 2 - high, 3 - low
                 for candle in candles:
                     if candle[0] / 1000.0 >= t["created_at"]:
                         high_check = max(high_check, float(candle[2]))
@@ -829,7 +830,7 @@ async def check_and_process_trades(lookback_candles: int = 3):
                     stats_data["losses"] += 1
                     stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
                     closed_label = "STOP-LOSS"
-
+                    
                 closed_keys.append(key)
                 state_changed = True
                 closed_chart = await build_closed_chart_bytes(exchange, pair, t, closed_label)
@@ -887,10 +888,10 @@ async def cmd_start(message: types.Message):
     cfg = get_user_cfg(message.from_user.id)
     awaiting_coin_input.discard(message.from_user.id)
     save_state()
-
+    
     mode_now = "🟢 Активен (окно новых входов 08:00–20:00)" if is_entry_window() else "🌙 Ночной режим (пауза новых входов до 08:00)"
     await message.answer(
-        f"🎯 Снайпер 3-EMA Веер (TP 1.1%–1.65% + ADX) запущен!\n\n"
+        f"🎯 Снайпер 3-EMA Веер (Баланс ADX >= 19.5 + Защита зон) запущен!\n\n"
         f"• Статус сейчас: {mode_now}\n"
         f"• Сопровождение: строго до TP или SL (без БУ и без самозакрытия)\n"
         f"• Твой депозит: {cfg['deposit']:.2f}$ · Риск: {cfg['risk_pct']}%\n"
@@ -920,7 +921,7 @@ async def btn_scan_all(message: types.Message):
     save_state()
 
     if is_entry_window():
-        await message.answer("⏳ Ищу быстрые сетапы по вееру 3-EMA (9/21/50) среди топ-пар...")
+        await message.answer("⏳ Ищу быстрые сетапы по вееру 3-EMA (ADX >= 19.5) среди топ-пар...")
         await scan_entire_market(chat_id=message.chat.id)
     else:
         now_str = datetime.now(LOCAL_TZ).strftime("%H:%M")
@@ -947,7 +948,7 @@ async def btn_active_trades(message: types.Message):
     if not active_trades:
         await message.answer("📭 Сейчас нет активных сигналов на отслеживании.")
         return
-
+        
     cfg = get_user_cfg(message.from_user.id)
     exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
     try:
@@ -1025,6 +1026,7 @@ async def cmd_set(message: types.Message):
         await message.answer("Формат: /set ДЕПОЗИТ РИСК_% (пример: /set 10 4)", parse_mode="HTML")
         return
     try:
+        # ИСПРАВЛЕНО: индексация parts[1] и parts[2]
         dep, risk = float(parts[1]), float(parts[2])
         if dep < 1 or not (0.5 <= risk <= 25.0):
             raise ValueError
