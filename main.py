@@ -898,9 +898,14 @@ async def cmd_reset_all(message: types.Message):
         cfg["start_deposit"] = 10.0
         cfg["deposit"] = 10.0
     stats_data.update({"wins": 0, "losses": 0, "total_pnl": 0.0})
+    active_trades.clear()
+    sent_signals_cache.clear()
+    last_direction_time.update({"LONG": 0.0, "SHORT": 0.0})
     save_state()
-    await message.answer("✅ Полный сброс выполнен: всем участникам установлено ровно 10.00$, статистика обнулена.", parse_mode="HTML")
-
+    await message.answer(
+        "✅ Полный сброс выполнен: всем установлено 10.00$, активные сделки и статистика обнулены.",
+        parse_mode="HTML",
+    )
 
 @dp.message(F.text.in_({"🚀 Искать свип по тренду", "🚀 Искать свип-сетап", "🚀 Искать быстрый сетап"}))
 async def btn_scan_all(message: types.Message):
