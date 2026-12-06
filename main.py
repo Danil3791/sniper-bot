@@ -209,20 +209,38 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
                        closed_status: Optional[str] = None, preview_only: bool = False) -> bytes:
     plot_df = df_chart.iloc[-68:].reset_index(drop=True)
     n_candles = len(plot_df)
-    fig, ax = plt.subplots(figsize=(11.5, 6.4), dpi=130)
-    fig.patch.set_facecolor("#131722")
-    ax.set_facecolor("#131722")
-    ax.grid(True, color="#2a2e39", linestyle="--", linewidth=0.5, alpha=0.7)
-    ax.set_axisbelow(True)
 
+    fig = plt.figure(figsize=(12.0, 6.8), dpi=140)
+    fig.patch.set_facecolor("#0f131a")
+    gs = fig.add_gridspec(2, 1, height_ratios=[4.2, 1.0], hspace=0.04)
+    ax = fig.add_subplot(gs[0, 0])
+    ax_vol = fig.add_subplot(gs[1, 0], sharex=ax)
+
+    for a in (ax, ax_vol):
+        a.set_facecolor("#131722")
+        a.grid(True, color="#232836", linestyle="--", linewidth=0.55, alpha=0.75)
+        a.set_axisbelow(True)
+
+    # Водяной знак на фоне
+    ax.text(0.5, 0.52, f"{trade['symbol']}/USDT · 15m", transform=ax.transAxes,
+            fontsize=28, color="#ffffff", alpha=0.035, ha="center", va="center",
+            fontweight="bold", zorder=0)
+
+    # Свечи и гистограмма объёмов
     for idx, row in plot_df.iterrows():
         o, h, l, c = row["open"], row["high"], row["low"], row["close"]
-        color = "#089981" if c >= o else "#f23645"
-        ax.plot([idx, idx], [l, h], color=color, linewidth=1.1, zorder=3)
-        ax.add_patch(patches.Rectangle((idx - 0.34, min(o, c)), 0.68, max(abs(c - o), (h - l) * 0.015),
+        v = float(row.get("vol", 0.0))
+        is_up = c >= o
+        color = "#00b894" if is_up else "#ff4757"
+        ax.plot([idx, idx], [l, h], color=color, linewidth=1.15, zorder=3)
+        ax.add_patch(patches.Rectangle((idx - 0.35, min(o, c)), 0.70, max(abs(c - o), (h - l) * 0.015),
                                        facecolor=color, edgecolor=color, zorder=4))
+        ax_vol.add_patch(patches.Rectangle((idx - 0.35, 0.0), 0.70, v,
+                                           facecolor=color, alpha=0.45, edgecolor="none", zorder=3))
+
     if "EMA_50" in plot_df.columns:
-        ax.plot(plot_df.index, plot_df["EMA_50"], color="#29b6f6", linewidth=1.3, alpha=0.85, zorder=5)
+        ax.plot(plot_df.index, plot_df["EMA_50"], color="#29b6f6", linewidth=2.6, alpha=0.18, zorder=4)
+        ax.plot(plot_df.index, plot_df["EMA_50"], color="#38bdf8", linewidth=1.35, alpha=0.95, label="EMA 50", zorder=5)
 
     if preview_only:
         vis_low = float(plot_df["low"].min())
@@ -230,7 +248,8 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
     else:
         vis_low = min(plot_df["low"].min(), trade["sl"], trade["tp1"], trade["tp2"])
         vis_high = max(plot_df["high"].max(), trade["sl"], trade["tp1"], trade["tp2"])
-    pad = (vis_high - vis_low) * 0.13
+
+    pad = (vis_high - vis_low) * 0.14
     y_min, y_max = vis_low - pad, vis_high + pad
     ax.set_ylim(y_min, y_max)
 
@@ -241,79 +260,102 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
         matching = plot_df.index[plot_df["ts"] >= (trade["created_at"] * 1000.0 - 900_000)].tolist()
         first_match = next(iter(matching), None)
         box_start_x = float(first_match) if first_match is not None else max(0.0, n_candles - 12.0)
-        box_width = max(1.0, (n_candles - 0.5) - box_start_x)
-        right_edge = n_candles + 2
+        box_width = max(1.5, (n_candles - 0.5) - box_start_x)
+        right_edge = n_candles + 3
     else:
-        box_start_x, box_width = n_candles - 1.5, 13.0
-        right_edge = n_candles + box_width + 1
+        box_start_x, box_width = n_candles - 1.2, 16.0
+        right_edge = n_candles + box_width + 1.5
     ax.set_xlim(-1, right_edge)
 
+    # Зоны DEMAND и SUPPLY
     for dz in demand_zones:
         if dz["high"] >= y_min and dz["low"] <= y_max:
             z_lo, z_hi = max(dz["low"], y_min), min(dz["high"], y_max)
             ax.add_patch(patches.Rectangle((-1, z_lo), right_edge + 1, z_hi - z_lo,
-                                           facecolor="#00bcd4", alpha=0.16, edgecolor="#00bcd4", linewidth=0.8, zorder=1))
-            ax.text(0.5, (z_lo + z_hi) / 2.0, "DEMAND (1H)", color="#26c6da", fontsize=7.5, fontweight="bold", va="center", zorder=2)
-            
+                                           facecolor="#06b6d4", alpha=0.15, edgecolor="#06b6d4", linewidth=0.85, zorder=1))
+            ax.text(0.4, (z_lo + z_hi) / 2.0, " DEMAND (1H) ", color="#22d3ee", fontsize=7.5, fontweight="bold",
+                    va="center", bbox=dict(facecolor="#0f172a", edgecolor="#06b6d4", alpha=0.75, pad=1.2), zorder=2)
     for sz in supply_zones:
         if sz["high"] >= y_min and sz["low"] <= y_max:
             z_lo, z_hi = max(sz["low"], y_min), min(sz["high"], y_max)
             ax.add_patch(patches.Rectangle((-1, z_lo), right_edge + 1, z_hi - z_lo,
-                                           facecolor="#ff9800", alpha=0.16, edgecolor="#ff9800", linewidth=0.8, zorder=1))
-            ax.text(0.5, (z_lo + z_hi) / 2.0, "SUPPLY (1H)", color="#ffa726", fontsize=7.5, fontweight="bold", va="center", zorder=2)
+                                           facecolor="#f59e0b", alpha=0.15, edgecolor="#f59e0b", linewidth=0.85, zorder=1))
+            ax.text(0.4, (z_lo + z_hi) / 2.0, " SUPPLY (1H) ", color="#fbbf24", fontsize=7.5, fontweight="bold",
+                    va="center", bbox=dict(facecolor="#0f172a", edgecolor="#f59e0b", alpha=0.75, pad=1.2), zorder=2)
 
     for res in resistances_1h:
         if y_min <= res <= y_max:
-            ax.axhline(res, color="#ff9800", linestyle=":", linewidth=0.8, alpha=0.5, zorder=2)
+            ax.axhline(res, color="#f59e0b", linestyle=":", linewidth=0.85, alpha=0.45, zorder=2)
     for sup in supports_1h:
         if y_min <= sup <= y_max:
-            ax.axhline(sup, color="#2962ff", linestyle=":", linewidth=0.8, alpha=0.5, zorder=2)
+            ax.axhline(sup, color="#3b82f6", linestyle=":", linewidth=0.85, alpha=0.45, zorder=2)
 
     if preview_only:
-        ax.axhline(trade["entry"], color="#29b6f6", linestyle="--", linewidth=1.3, zorder=6)
-        ax.text(0.5, trade["entry"], f" ТЕКУЩАЯ ЦЕНА: {trade['entry']} ", color="#ffffff", fontsize=8.5,
-                fontweight="bold", va="bottom", bbox=dict(facecolor="#1e88e5", edgecolor="none", pad=1.5), zorder=7)
-        title_txt = f"BingX Futures · {trade['symbol']}/USDT · ЗОНЫ ЛИКВИДНОСТИ ПО ТРЕНДУ (1H + 15m)"
+        ax.axhline(trade["entry"], color="#38bdf8", linestyle="--", linewidth=1.35, zorder=6)
+        ax.text(0.6, trade["entry"], f" ТЕКУЩАЯ ЦЕНА: {trade['entry']} ", color="#ffffff", fontsize=8.5,
+                fontweight="bold", va="bottom",
+                bbox=dict(facecolor="#0284c7", edgecolor="none", boxstyle="round,pad=0.25"), zorder=7)
+        title_txt = f"BingX Futures · {trade['symbol']}/USDT · КАРТА ЛИКВИДНОСТИ И ТРЕНДА (1H + 15m)"
     else:
+        is_long = trade["direction"] == "LONG"
+        # Боксы прибыли и риска
         ax.add_patch(patches.Rectangle((box_start_x, min(trade["entry"], trade["tp2"])), box_width,
-                                       abs(trade["tp2"] - trade["entry"]), facecolor="#089981", alpha=0.18, edgecolor="none", zorder=2))
+                                       abs(trade["tp2"] - trade["entry"]),
+                                       facecolor="#00b894", alpha=0.16, edgecolor="none", zorder=2))
         ax.add_patch(patches.Rectangle((box_start_x, min(trade["entry"], trade["sl"])), box_width,
-                                       abs(trade["entry"] - trade["sl"]), facecolor="#f23645", alpha=0.22, edgecolor="none", zorder=2))
-        ax.hlines(trade["tp1"], box_start_x, box_start_x + box_width, colors="#69f0ae", linestyle="--", linewidth=1.7, zorder=6)
-        ax.hlines(trade["tp2"], box_start_x, box_start_x + box_width, colors="#00e676", linewidth=2.4, zorder=6)
-        ax.hlines(trade["sl"], box_start_x, box_start_x + box_width, colors="#ff1744", linewidth=2.4, zorder=6)
-        ax.hlines(trade["entry"], box_start_x, box_start_x + box_width, colors="#ffffff", linestyle="--", linewidth=1.2, zorder=6)
-        
-        va_tp = "bottom" if trade["direction"] == "LONG" else "top"
-        va_sl = "top" if trade["direction"] == "LONG" else "bottom"
-        lbl_box = dict(facecolor="#131722", edgecolor="none", alpha=0.82, pad=1.0)
-        ax.text(box_start_x + 0.3, trade["tp1"], f"TP1 (50%+БУ): {trade['tp1']}", color="#69f0ae", fontsize=7.9, fontweight="bold", va=va_tp, bbox=lbl_box, zorder=7)
-        ax.text(box_start_x + 0.3, trade["tp2"], f"TP2 (50%): {trade['tp2']}", color="#00e676", fontsize=8.3, fontweight="bold", va=va_tp, bbox=lbl_box, zorder=7)
-        ax.text(box_start_x + 0.3, trade["sl"], f"SL (за sweep): {trade['sl']}", color="#ff5252", fontsize=8.2, fontweight="bold", va=va_sl, bbox=lbl_box, zorder=7)
-        ax.text(box_start_x + 0.3, trade["entry"], f"ВХОД: {trade['entry']}", color="#ffffff", fontsize=8, va="center",
-                bbox=dict(facecolor="#2a2e39", edgecolor="none", pad=1.2), zorder=7)
-                
-        status_tag = f"  [{closed_status}]" if closed_status else ""
-        title_txt = f"BingX Futures · {trade['symbol']}/USDT · SWEEP ПО ТРЕНДУ · {trade['direction']} {trade['leverage']}x · RR 1:{trade['rr2']}{status_tag}"
+                                       abs(trade["entry"] - trade["sl"]),
+                                       facecolor="#ff4757", alpha=0.20, edgecolor="none", zorder=2))
 
-    ax.set_title(title_txt, color="#d1d4dc", fontsize=10.6, fontweight="bold", loc="left", pad=12)
-    ax.yaxis.tick_right()
-    ax.tick_params(axis="y", colors="#787b86", labelsize=8.5)
-    ax.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
-    for spine in ["top", "left", "bottom"]:
-        ax.spines[spine].set_visible(False)
-    ax.spines["right"].set_color("#2a2e39")
+        # Маркер точки входа
+        marker_y = trade["entry"] - (vis_high - vis_low) * 0.025 if is_long else trade["entry"] + (vis_high - vis_low) * 0.025
+        ax.scatter([box_start_x], [marker_y], marker="^" if is_long else "v", s=85,
+                   color="#00e676" if is_long else "#ff5252", edgecolors="#ffffff", linewidths=0.8, zorder=8)
+
+        # Линии уровней
+        ax.hlines(trade["tp1"], box_start_x, box_start_x + box_width, colors="#69f0ae", linestyle="--", linewidth=1.6, zorder=6)
+        ax.hlines(trade["tp2"], box_start_x, box_start_x + box_width, colors="#00e676", linewidth=2.3, zorder=6)
+        ax.hlines(trade["sl"], box_start_x, box_start_x + box_width, colors="#ff4757", linewidth=2.3, zorder=6)
+        ax.hlines(trade["entry"], box_start_x, box_start_x + box_width, colors="#e2e8f0", linestyle="--", linewidth=1.2, zorder=6)
+
+        # Читаемые плашки-бейджи без наложений
+        lx = box_start_x + 0.45
+        ax.text(lx, trade["tp1"], f" TP1 (50%+БУ): {trade['tp1']} ", color="#0f172a", fontsize=7.8, fontweight="bold",
+                va="center", bbox=dict(facecolor="#69f0ae", edgecolor="none", boxstyle="round,pad=0.22"), zorder=9)
+        ax.text(lx, trade["tp2"], f" TP2 (50%): {trade['tp2']} ", color="#0f172a", fontsize=8.0, fontweight="bold",
+                va="center", bbox=dict(facecolor="#00e676", edgecolor="none", boxstyle="round,pad=0.24"), zorder=9)
+        ax.text(lx, trade["sl"], f" SL (за sweep): {trade['sl']} ", color="#ffffff", fontsize=7.9, fontweight="bold",
+                va="center", bbox=dict(facecolor="#e11d48", edgecolor="none", boxstyle="round,pad=0.24"), zorder=9)
+        ax.text(lx, trade["entry"], f" ВХОД: {trade['entry']} ", color="#ffffff", fontsize=7.8, fontweight="bold",
+                va="center", bbox=dict(facecolor="#334155", edgecolor="#64748b", linewidth=0.7, boxstyle="round,pad=0.22"), zorder=9)
+
+        status_tag = f"  ·  {closed_status}" if closed_status else ""
+        dir_badge = "LONG ▲" if is_long else "SHORT ▼"
+        title_txt = f"BingX Futures  ·  {trade['symbol']}/USDT  ·  {dir_badge} {trade['leverage']}x  ·  RR 1:{trade['rr2']}{status_tag}"
+
+    ax.set_title(title_txt, color="#f1f5f9", fontsize=11.0, fontweight="bold", loc="left", pad=12)
+
+    for a in (ax, ax_vol):
+        a.yaxis.tick_right()
+        a.tick_params(axis="y", colors="#94a3b8", labelsize=8.2)
+        a.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
+        for spine in ["top", "left", "bottom"]:
+            a.spines[spine].set_visible(False)
+        a.spines["right"].set_color("#232836")
+
+    ax_vol.tick_params(axis="y", labelright=False)
+    ax_vol.set_ylabel("VOL", color="#64748b", fontsize=7.5, fontweight="bold")
+    ax_vol.yaxis.set_label_position("right")
 
     if closed_status:
-        footer_text = f"ИТОГ: {closed_status}  ·  Макс. RR 1:{trade['rr2']}  ·  RSI 15m: {rsi_val:.1f}"
+        footer_text = f"ИТОГ СДЕЛКИ: {closed_status}   |   Макс. RR 1:{trade['rr2']}   |   RSI 15m: {rsi_val:.1f}"
     elif preview_only:
-        footer_text = f"Sweep строго по тренду 1H+15m  ·  Объем 15m: x{vol_ratio:.1f}  ·  RSI 15m: {rsi_val:.1f}"
+        footer_text = f"Режим обзора (Тренд 1H+15m)   |   Объем 15m: x{vol_ratio:.1f}   |   RSI 15m: {rsi_val:.1f}"
     else:
-        footer_text = f"Сетап: {trade.get('setup_type', 'Trend Sweep')}  ·  RR: 1:{trade['rr1']} / 1:{trade['rr2']}  ·  Объем: x{vol_ratio:.1f}"
+        footer_text = f"Сетап: {trade.get('setup_type', 'Trend Sweep')}   |   RR: 1:{trade['rr1']} / 1:{trade['rr2']}   |   Объем: x{vol_ratio:.1f}"
 
-    fig.text(0.5, 0.03, footer_text, ha="center", va="center", color="#d1d4dc", fontsize=9.0, fontweight="bold",
-             bbox=dict(facecolor="#1e222d", edgecolor="#2a2e39", boxstyle="round,pad=0.55"))
-    plt.subplots_adjust(left=0.03, right=0.90, top=0.91, bottom=0.11)
+    fig.text(0.5, 0.028, footer_text, ha="center", va="center", color="#e2e8f0", fontsize=8.8, fontweight="bold",
+             bbox=dict(facecolor="#1e293b", edgecolor="#334155", linewidth=1.0, boxstyle="round,pad=0.55"))
+    plt.subplots_adjust(left=0.025, right=0.89, top=0.92, bottom=0.09)
 
     buf = io.BytesIO()
     plt.savefig(buf, format="png", facecolor=fig.get_facecolor())
