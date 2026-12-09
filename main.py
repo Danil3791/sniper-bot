@@ -214,16 +214,16 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
     gs = fig.add_gridspec(2, 1, height_ratios=[4.2, 1.0], hspace=0.04)
     ax = fig.add_subplot(gs[0, 0])
     ax_vol = fig.add_subplot(gs[1, 0], sharex=ax)
-    
+
     for a in (ax, ax_vol):
         a.set_facecolor("#131722")
         a.grid(True, color="#232836", linestyle="--", linewidth=0.55, alpha=0.75)
         a.set_axisbelow(True)
-        
+
     ax.text(0.5, 0.52, f"{trade['symbol']}/USDT · 15m", transform=ax.transAxes,
             fontsize=28, color="#ffffff", alpha=0.035, ha="center", va="center",
             fontweight="bold", zorder=0)
-            
+
     vols = plot_df["vol"].astype(float).values if "vol" in plot_df.columns else np.zeros(n_candles)
     for idx, row in plot_df.iterrows():
         o, h, l, c = row["open"], row["high"], row["low"], row["close"]
@@ -235,28 +235,30 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
                                        facecolor=color, edgecolor=color, zorder=4))
         ax_vol.add_patch(patches.Rectangle((idx - 0.35, 0.0), 0.70, v,
                                            facecolor=color, alpha=0.55, edgecolor="none", zorder=3))
-                                           
+
     max_vol = float(np.max(vols)) if len(vols) > 0 and np.max(vols) > 0 else 1.0
     ax_vol.set_ylim(0.0, max_vol * 1.18)
     if len(vols) >= 5:
         avg_vol = float(np.mean(vols[-20:]))
         ax_vol.axhline(avg_vol, color="#94a3b8", linestyle=":", linewidth=0.8, alpha=0.6, zorder=4)
-        
+
     if "EMA_50" in plot_df.columns:
         ax.plot(plot_df.index, plot_df["EMA_50"], color="#29b6f6", linewidth=2.6, alpha=0.18, zorder=4)
         ax.plot(plot_df.index, plot_df["EMA_50"], color="#38bdf8", linewidth=1.35, alpha=0.95, label="EMA 50", zorder=5)
-        
+
+    sl_draw = float(trade.get("orig_sl") or trade["sl"])
+
     if preview_only:
         vis_low = float(plot_df["low"].min())
         vis_high = float(plot_df["high"].max())
     else:
-        vis_low = min(plot_df["low"].min(), trade["sl"], trade["tp1"], trade["tp2"])
-        vis_high = max(plot_df["high"].max(), trade["sl"], trade["tp1"], trade["tp2"])
-        
+        vis_low = min(plot_df["low"].min(), sl_draw, trade["tp1"], trade["tp2"])
+        vis_high = max(plot_df["high"].max(), sl_draw, trade["tp1"], trade["tp2"])
+
     pad = (vis_high - vis_low) * 0.14
     y_min, y_max = vis_low - pad, vis_high + pad
     ax.set_ylim(y_min, y_max)
-    
+
     if preview_only:
         box_start_x, box_width = float(n_candles), 0.0
         right_edge = n_candles + 2
@@ -265,12 +267,12 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
         first_match = next(iter(matching), None)
         box_start_x = float(first_match) if first_match is not None else max(0.0, n_candles - 12.0)
         box_width = max(1.5, (n_candles - 0.5) - box_start_x)
-        right_edge = n_candles + 3
+        right_edge = n_candles + 4
     else:
         box_start_x, box_width = n_candles - 1.2, 16.0
         right_edge = n_candles + box_width + 1.5
     ax.set_xlim(-1, right_edge)
-    
+
     for dz in demand_zones:
         if dz["high"] >= y_min and dz["low"] <= y_max:
             z_lo, z_hi = max(dz["low"], y_min), min(dz["high"], y_max)
@@ -278,7 +280,7 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
                                            facecolor="#06b6d4", alpha=0.15, edgecolor="#06b6d4", linewidth=0.85, zorder=1))
             ax.text(0.4, (z_lo + z_hi) / 2.0, " DEMAND (1H) ", color="#22d3ee", fontsize=7.5, fontweight="bold",
                     va="center", bbox=dict(facecolor="#0f172a", edgecolor="#06b6d4", alpha=0.75, pad=1.2), zorder=2)
-                    
+
     for sz in supply_zones:
         if sz["high"] >= y_min and sz["low"] <= y_max:
             z_lo, z_hi = max(sz["low"], y_min), min(sz["high"], y_max)
@@ -286,14 +288,14 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
                                            facecolor="#f59e0b", alpha=0.15, edgecolor="#f59e0b", linewidth=0.85, zorder=1))
             ax.text(0.4, (z_lo + z_hi) / 2.0, " SUPPLY (1H) ", color="#fbbf24", fontsize=7.5, fontweight="bold",
                     va="center", bbox=dict(facecolor="#0f172a", edgecolor="#f59e0b", alpha=0.75, pad=1.2), zorder=2)
-                    
+
     for res in resistances_1h:
         if y_min <= res <= y_max:
             ax.axhline(res, color="#f59e0b", linestyle=":", linewidth=0.85, alpha=0.45, zorder=2)
     for sup in supports_1h:
         if y_min <= sup <= y_max:
             ax.axhline(sup, color="#3b82f6", linestyle=":", linewidth=0.85, alpha=0.45, zorder=2)
-            
+
     if preview_only:
         ax.axhline(trade["entry"], color="#38bdf8", linestyle="--", linewidth=1.35, zorder=6)
         ax.text(0.6, trade["entry"], f" ТЕКУЩАЯ ЦЕНА: {trade['entry']} ", color="#ffffff", fontsize=8.5,
@@ -302,38 +304,40 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
         title_txt = f"BingX Futures · {trade['symbol']}/USDT · КАРТА ЛИКВИДНОСТИ И ТРЕНДА (1H + 15m)"
     else:
         is_long = trade["direction"] == "LONG"
+        is_be = abs(float(trade["sl"]) - float(trade["entry"])) < 1e-12
         ax.add_patch(patches.Rectangle((box_start_x, min(trade["entry"], trade["tp2"])), box_width,
                                        abs(trade["tp2"] - trade["entry"]),
                                        facecolor="#00b894", alpha=0.16, edgecolor="none", zorder=2))
-        ax.add_patch(patches.Rectangle((box_start_x, min(trade["entry"], trade["sl"])), box_width,
-                                       abs(trade["entry"] - trade["sl"]),
-                                       facecolor="#ff4757", alpha=0.20, edgecolor="none", zorder=2))
-                                       
+        ax.add_patch(patches.Rectangle((box_start_x, min(trade["entry"], sl_draw)), box_width,
+                                       abs(trade["entry"] - sl_draw),
+                                       facecolor="#ff4757", alpha=0.18, edgecolor="none", zorder=2))
+
         marker_y = trade["entry"] - (vis_high - vis_low) * 0.025 if is_long else trade["entry"] + (vis_high - vis_low) * 0.025
         ax.scatter([box_start_x], [marker_y], marker="^" if is_long else "v", s=85,
                    color="#00e676" if is_long else "#ff5252", edgecolors="#ffffff", linewidths=0.8, zorder=8)
-                   
+
         ax.hlines(trade["tp1"], box_start_x, box_start_x + box_width, colors="#69f0ae", linestyle="--", linewidth=1.6, zorder=6)
         ax.hlines(trade["tp2"], box_start_x, box_start_x + box_width, colors="#00e676", linewidth=2.3, zorder=6)
-        ax.hlines(trade["sl"], box_start_x, box_start_x + box_width, colors="#ff4757", linewidth=2.3, zorder=6)
-        ax.hlines(trade["entry"], box_start_x, box_start_x + box_width, colors="#e2e8f0", linestyle="--", linewidth=1.2, zorder=6)
-        
+        ax.hlines(sl_draw, box_start_x, box_start_x + box_width, colors="#ff4757", linewidth=2.0, zorder=6)
+        ax.hlines(trade["entry"], box_start_x, box_start_x + box_width, colors="#e2e8f0", linestyle="--", linewidth=1.3, zorder=6)
+
         lx = box_start_x + 0.45
         ax.text(lx, trade["tp1"], f" TP1 (50%+БУ): {trade['tp1']} ", color="#0f172a", fontsize=7.8, fontweight="bold",
                 va="center", bbox=dict(facecolor="#69f0ae", edgecolor="none", boxstyle="round,pad=0.22"), zorder=9)
         ax.text(lx, trade["tp2"], f" TP2 (50%): {trade['tp2']} ", color="#0f172a", fontsize=8.0, fontweight="bold",
                 va="center", bbox=dict(facecolor="#00e676", edgecolor="none", boxstyle="round,pad=0.24"), zorder=9)
-        ax.text(lx, trade["sl"], f" SL (за sweep): {trade['sl']} ", color="#ffffff", fontsize=7.9, fontweight="bold",
-                va="center", bbox=dict(facecolor="#e11d48", edgecolor="none", boxstyle="round,pad=0.24"), zorder=9)
-        ax.text(lx, trade["entry"], f" ВХОД: {trade['entry']} ", color="#ffffff", fontsize=7.8, fontweight="bold",
-                va="center", bbox=dict(facecolor="#334155", edgecolor="#64748b", linewidth=0.7, boxstyle="round,pad=0.22"), zorder=9)
-                
+        ax.text(lx, sl_draw, f" SL (за sweep): {sl_draw} ", color="#ffffff", fontsize=7.8, fontweight="bold",
+                va="center", bbox=dict(facecolor="#e11d48", edgecolor="none", boxstyle="round,pad=0.22"), zorder=9)
+        entry_label = f" ВХОД / БУ: {trade['entry']} " if is_be else f" ВХОД: {trade['entry']} "
+        ax.text(lx, trade["entry"], entry_label, color="#ffffff", fontsize=7.8, fontweight="bold",
+                va="center", bbox=dict(facecolor="#334155", edgecolor="#94a3b8", linewidth=0.8, boxstyle="round,pad=0.22"), zorder=10)
+
         status_tag = f"  ·  {closed_status}" if closed_status else ""
         dir_badge = "LONG ▲" if is_long else "SHORT ▼"
         title_txt = f"BingX Futures  ·  {trade['symbol']}/USDT  ·  {dir_badge} {trade['leverage']}x  ·  RR 1:{trade['rr2']}{status_tag}"
 
     ax.set_title(title_txt, color="#f1f5f9", fontsize=11.0, fontweight="bold", loc="left", pad=12)
-    
+
     for a in (ax, ax_vol):
         a.yaxis.tick_right()
         a.tick_params(axis="y", colors="#94a3b8", labelsize=8.2)
@@ -341,22 +345,22 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, resistances_1h: List
         for spine in ["top", "left", "bottom"]:
             a.spines[spine].set_visible(False)
         a.spines["right"].set_color("#232836")
-        
+
     ax_vol.tick_params(axis="y", labelright=False)
     ax_vol.set_ylabel("VOL", color="#64748b", fontsize=7.5, fontweight="bold")
     ax_vol.yaxis.set_label_position("right")
-    
+
     if closed_status:
         footer_text = f"ИТОГ СДЕЛКИ: {closed_status}   |   Макс. RR 1:{trade['rr2']}   |   RSI 15m: {rsi_val:.1f}"
     elif preview_only:
         footer_text = f"Режим обзора (Тренд 1H+15m)   |   Объем 15m: x{vol_ratio:.1f}   |   RSI 15m: {rsi_val:.1f}"
     else:
         footer_text = f"Сетап: {trade.get('setup_type', 'Trend Sweep')}   |   RR: 1:{trade['rr1']} / 1:{trade['rr2']}   |   Объем: x{vol_ratio:.1f}"
-        
+
     fig.text(0.5, 0.028, footer_text, ha="center", va="center", color="#e2e8f0", fontsize=8.8, fontweight="bold",
              bbox=dict(facecolor="#1e293b", edgecolor="#334155", linewidth=1.0, boxstyle="round,pad=0.55"))
     plt.subplots_adjust(left=0.025, right=0.89, top=0.92, bottom=0.09)
-    
+
     buf = io.BytesIO()
     plt.savefig(buf, format="png", facecolor=fig.get_facecolor())
     plt.close(fig)
@@ -401,7 +405,8 @@ def calculate_smart_rm(exchange: ccxt.bingx, pair: str, entry: float, sl: float,
 def calc_personal_sizing(t: dict, cfg: dict) -> dict:
     dep = float(cfg["deposit"])
     rpct = float(cfg["risk_pct"])
-    sl_dist_pct = (abs(t["entry"] - t["sl"]) / t["entry"]) * 100.0
+    base_sl = float(t.get("orig_sl") or t["sl"])
+    sl_dist_pct = (abs(t["entry"] - base_sl) / t["entry"]) * 100.0
     risk_usdt = round(dep * (rpct / 100.0), 2)
     pos_usdt = round(risk_usdt / (sl_dist_pct / 100.0), 2) if sl_dist_pct > 0 else 0.0
     lev = int(t["leverage"])
@@ -423,6 +428,7 @@ def format_signal_message(t: dict, vol_ratio: float, rsi: float, cfg: dict) -> s
     tp1_pct = abs(t["tp1"] - t["entry"]) / t["entry"] * 100
     tp2_pct = abs(t["tp2"] - t["entry"]) / t["entry"] * 100
     s = calc_personal_sizing(t, cfg)
+
     return (
         f"{icon} TREND SWEEP (ОТБОЙ ПО ТРЕНДУ 1H+15m): {t['direction']} · {t['symbol']}/USDT\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -448,31 +454,31 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             ohlcv_1h = await exchange.fetch_ohlcv(pair, timeframe=TF_HTF, limit=140)
             if len(ohlcv_1h) < 55:
                 return None, f"❌ Недостаточно 1H свечей для {symbol}.", None
-                
+
             df_1h = pd.DataFrame(ohlcv_1h, columns=["ts", "open", "high", "low", "close", "vol"])
             df_1h["EMA_50_1H"] = calc_ema(df_1h["close"], 50)
             df_1h["RSI_1H"] = calc_rsi(df_1h["close"], 14)
-            
+
             ema50_1h = float(df_1h["EMA_50_1H"].iloc[-2])
             ema50_1h_prev = float(df_1h["EMA_50_1H"].iloc[-5])
             close_1h = float(df_1h["close"].iloc[-2])
             rsi_1h_val = float(df_1h["RSI_1H"].iloc[-2])
-            
+
             htf_bull = (close_1h > ema50_1h) and (ema50_1h >= ema50_1h_prev)
             htf_bear = (close_1h < ema50_1h) and (ema50_1h <= ema50_1h_prev)
-            
+
             resistances_1h, supports_1h, demand_zones, supply_zones = find_liquidity_zones(df_1h)
-            
+
             ohlcv_15m = await exchange.fetch_ohlcv(pair, timeframe=TF_EXEC, limit=75)
             if len(ohlcv_15m) < 55:
                 return None, f"❌ Недостаточно 15m свечей для {symbol}.", None
-                
+
             df_15m = pd.DataFrame(ohlcv_15m, columns=["ts", "open", "high", "low", "close", "vol"])
             df_15m["EMA_50"] = calc_ema(df_15m["close"], 50)
             df_15m["RSI"] = calc_rsi(df_15m["close"], 14)
             df_15m["ATR"] = calc_atr(df_15m["high"], df_15m["low"], df_15m["close"], 14)
             df_15m["VOL_SMA"] = calc_sma(df_15m["vol"], 20)
-            
+
             curr = df_15m.iloc[-2]
             sweep_win = df_15m.iloc[-5:-1]
             price = float(df_15m.iloc[-1]["close"])
@@ -480,8 +486,12 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             rsi_val = float(curr["RSI"])
             atr_15m = float(curr["ATR"])
             ema50_15m = float(curr["EMA_50"])
+            ema50_15m_prev = float(df_15m["EMA_50"].iloc[-5])
             p_fmt = lambda v: float(exchange.price_to_precision(pair, v))
-            
+
+            ltf_bull = (float(curr["close"]) > ema50_15m) and (ema50_15m >= ema50_15m_prev)
+            ltf_bear = (float(curr["close"]) < ema50_15m) and (ema50_15m <= ema50_15m_prev)
+
             c_open, c_close = float(curr["open"]), float(curr["close"])
             c_low, c_high = float(curr["low"]), float(curr["high"])
             c_body = abs(c_close - c_open)
@@ -493,18 +503,18 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             matched_demand = next((z for z in demand_zones if sweep_low < z["low"] and c_close > z["high"] and (z["low"] - sweep_low) <= 1.8 * atr_15m), None)
             matched_sup = next((s for s in supports_1h if sweep_low < s and c_close > s and (s - sweep_low) <= 1.8 * atr_15m), None)
             has_long_sweep = (matched_demand is not None) or (matched_sup is not None)
-            
-            is_sweep_long = (htf_bull and (c_close > ema50_15m) and has_long_sweep and 
-                             (c_close > c_open) and strong_candle and healthy_vol and 
+
+            is_sweep_long = (htf_bull and ltf_bull and has_long_sweep and
+                             (c_close > c_open) and strong_candle and healthy_vol and
                              (35 <= rsi_val <= 65) and (rsi_1h_val <= 68))
 
             sweep_high = float(sweep_win["high"].max())
             matched_supply = next((z for z in supply_zones if sweep_high > z["high"] and c_close < z["low"] and (sweep_high - z["high"]) <= 1.8 * atr_15m), None)
             matched_res = next((r for r in resistances_1h if sweep_high > r and c_close < r and (sweep_high - r) <= 1.8 * atr_15m), None)
             has_short_sweep = (matched_supply is not None) or (matched_res is not None)
-            
-            is_sweep_short = (htf_bear and (c_close < ema50_15m) and has_short_sweep and 
-                              (c_close < c_open) and strong_candle and healthy_vol and 
+
+            is_sweep_short = (htf_bear and ltf_bear and has_short_sweep and
+                              (c_close < c_open) and strong_candle and healthy_vol and
                               (35 <= rsi_val <= 65) and (rsi_1h_val >= 32))
 
             if not (is_sweep_long or is_sweep_short) and not manual_check:
@@ -514,50 +524,60 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             sl = tp1 = tp2 = rr1 = rr2 = 0.0
 
             if is_sweep_long:
-                inside_supply = any((s["low"] * 0.998) <= price <= (s["high"] * 1.002) for s in supply_zones)
                 sl = sweep_low - (0.22 * atr_15m)
                 risk_dist = price - sl
-                if inside_supply:
-                    reject_reason = "цена сразу уперлась во встречную зону SUPPLY"
-                elif risk_dist <= 0:
+                if risk_dist <= 0:
                     reject_reason = "некорректный стоп за хвостом sweep"
                 else:
-                    overhead = sorted([r for r in resistances_1h if r >= price + risk_dist * 1.8] + [s["low"] for s in supply_zones if s["low"] >= price + risk_dist * 1.8])
-                    target_wall = next(iter(overhead), None)
-                    tp1 = price + risk_dist * 1.05
-                    if target_wall is not None:
-                        raw_tp2 = target_wall - (0.15 * atr_15m)
-                        tp2 = min(max(raw_tp2, price + risk_dist * 2.0), price + risk_dist * 3.0)
+                    cand_tp1 = price + risk_dist * 1.05
+                    blocked_by_supply = any(
+                        (s["low"] * 0.998) <= cand_tp1 and (s["high"] * 1.002) >= price
+                        for s in supply_zones
+                    )
+                    if blocked_by_supply:
+                        reject_reason = "на пути до TP1 стоит встречная зона SUPPLY (1H)"
                     else:
-                        tp2 = price + risk_dist * 2.4
-                    rr1 = round((tp1 - price) / risk_dist, 2)
-                    rr2 = round((tp2 - price) / risk_dist, 2)
-                    zone_label = f"зоны DEMAND ({p_fmt(matched_demand['low'])})" if matched_demand else f"поддержки 1H ({p_fmt(matched_sup)})"
-                    direction = "LONG"
-                    setup_type = f"Тренд-Sweep ниже {zone_label} + выкуп"
-                    
+                        overhead = sorted([r for r in resistances_1h if r >= price + risk_dist * 1.8] + [s["low"] for s in supply_zones if s["low"] >= price + risk_dist * 1.8])
+                        target_wall = next(iter(overhead), None)
+                        tp1 = cand_tp1
+                        if target_wall is not None:
+                            raw_tp2 = target_wall - (0.15 * atr_15m)
+                            tp2 = min(max(raw_tp2, price + risk_dist * 2.0), price + risk_dist * 3.0)
+                        else:
+                            tp2 = price + risk_dist * 2.4
+                        rr1 = round((tp1 - price) / risk_dist, 2)
+                        rr2 = round((tp2 - price) / risk_dist, 2)
+                        zone_label = f"зоны DEMAND ({p_fmt(matched_demand['low'])})" if matched_demand else f"поддержки 1H ({p_fmt(matched_sup)})"
+                        direction = "LONG"
+                        setup_type = f"Тренд-Sweep ниже {zone_label} + выкуп"
+
             elif is_sweep_short:
-                inside_demand = any((d["low"] * 0.998) <= price <= (d["high"] * 1.002) for d in demand_zones)
                 sl = sweep_high + (0.22 * atr_15m)
                 risk_dist = sl - price
-                if inside_demand:
-                    reject_reason = "цена сразу уперлась во встречную зону DEMAND"
-                elif risk_dist <= 0:
+                if risk_dist <= 0:
                     reject_reason = "некорректный стоп за хвостом sweep"
                 else:
-                    underfoot = sorted([s for s in supports_1h if s <= price - risk_dist * 1.8] + [d["high"] for d in demand_zones if d["high"] <= price - risk_dist * 1.8], reverse=True)
-                    target_wall = next(iter(underfoot), None)
-                    tp1 = price - risk_dist * 1.05
-                    if target_wall is not None:
-                        raw_tp2 = target_wall + (0.15 * atr_15m)
-                        tp2 = max(min(raw_tp2, price - risk_dist * 2.0), price - risk_dist * 3.0)
+                    cand_tp1 = price - risk_dist * 1.05
+                    blocked_by_demand = any(
+                        (d["high"] * 1.002) >= cand_tp1 and (d["low"] * 0.998) <= price
+                        for d in demand_zones
+                    )
+                    if blocked_by_demand:
+                        reject_reason = "на пути до TP1 стоит встречная зона DEMAND (1H)"
                     else:
-                        tp2 = price - risk_dist * 2.4
-                    rr1 = round((price - tp1) / risk_dist, 2)
-                    rr2 = round((price - tp2) / risk_dist, 2)
-                    zone_label = f"зоны SUPPLY ({p_fmt(matched_supply['high'])})" if matched_supply else f"сопротивления 1H ({p_fmt(matched_res)})"
-                    direction = "SHORT"
-                    setup_type = f"Тренд-Sweep выше {zone_label} + возврат"
+                        underfoot = sorted([s for s in supports_1h if s <= price - risk_dist * 1.8] + [d["high"] for d in demand_zones if d["high"] <= price - risk_dist * 1.8], reverse=True)
+                        target_wall = next(iter(underfoot), None)
+                        tp1 = cand_tp1
+                        if target_wall is not None:
+                            raw_tp2 = target_wall + (0.15 * atr_15m)
+                            tp2 = max(min(raw_tp2, price - risk_dist * 2.0), price - risk_dist * 3.0)
+                        else:
+                            tp2 = price - risk_dist * 2.4
+                        rr1 = round((price - tp1) / risk_dist, 2)
+                        rr2 = round((price - tp2) / risk_dist, 2)
+                        zone_label = f"зоны SUPPLY ({p_fmt(matched_supply['high'])})" if matched_supply else f"сопротивления 1H ({p_fmt(matched_res)})"
+                        direction = "SHORT"
+                        setup_type = f"Тренд-Sweep выше {zone_label} + возврат"
 
             res_fmt = [p_fmt(r) for r in resistances_1h]
             sup_fmt = [p_fmt(s) for s in supports_1h]
@@ -590,30 +610,31 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                 near_res = next(iter(above_walls), price * 1.02)
                 dist_sup_pct = (price - near_sup) / price * 100.0
                 dist_res_pct = (near_res - price) / price * 100.0
-                
-                if htf_bull:
+
+                if htf_bull and ltf_bull:
                     trend_str = "Бычий 🟢 (ищем ТОЛЬКО LONG)"
                     plan_text = f"Тренд вверх: ждём снятие нижней ликвидности под поддержку {p_fmt(near_sup)} и бычий выкуп."
-                elif htf_bear:
+                elif htf_bear and ltf_bear:
                     trend_str = "Медвежий 🔴 (ищем ТОЛЬКО SHORT)"
                     plan_text = f"Тренд вниз: ждём вынос вверх за сопротивление {p_fmt(near_res)} и медвежий возврат."
                 else:
                     trend_str = "Смешанный / Флэт ⚪ (входы на паузе)"
-                    plan_text = "Старший и младший таймфреймы не синхронизированы по тренду — ждём чёткое направление."
-                    
+                    plan_text = "Старший 1H и младший 15m не синхронизированы по наклону EMA 50 — ждём чёткое направление."
+
                 safe_reason = html.escape(reject_reason) if reject_reason else ""
                 why_no_entry = f"Причина пропуска авто-входа: {safe_reason}." if safe_reason else "Авто-вход сейчас не активен (ждём Sweep по направлению тренда 1H+15m с объёмом >= x1.15)."
-                
+
                 preview_trade = {
                     "symbol": symbol, "direction": "LONG" if htf_bull else "SHORT",
-                    "entry": p_fmt(price), "sl": p_fmt(price), "tp1": p_fmt(price), "tp2": p_fmt(price),
+                    "entry": p_fmt(price), "sl": p_fmt(price), "orig_sl": p_fmt(price),
+                    "tp1": p_fmt(price), "tp2": p_fmt(price),
                     "leverage": 15, "rr2": 2.4, "created_at": time.time(),
                 }
                 preview_chart = await asyncio.to_thread(render_trade_chart, df_15m, preview_trade, res_fmt, sup_fmt, demand_zones, supply_zones, rsi_val, vol_ratio, None, True)
                 report = (
                     f"🔎 КАРТА ЛИКВИДНОСТИ ПО ТРЕНДУ (1H + 15m): {symbol}/USDT (24ч: {chg_sign}{chg_24h:.2f}%)\n"
                     f"━━━━━━━━━━━━━━━━━━━━\n"
-                    f"• Цена: {p_fmt(price)} | Тренд 1H: {trend_str}\n"
+                    f"• Цена: {p_fmt(price)} | Тренд 1H+15m: {trend_str}\n"
                     f"• Верхняя зона / потолок 1H: {p_fmt(near_res)} (+{dist_res_pct:.2f}%)\n"
                     f"• Нижняя зона / дно 1H: {p_fmt(near_sup)} (-{dist_sup_pct:.2f}%)\n"
                     f"• Объём 15m: x{vol_ratio:.2f} · RSI 15m: {rsi_val:.1f}\n"
@@ -676,10 +697,10 @@ async def scan_entire_market(chat_id: Optional[int] = None):
         pairs = await get_all_liquid_futures(exchange)
         logging.info(f"Сканирование {len(pairs)} топ-пар BingX на Trend Sweep 1H+15m...")
         results = await asyncio.gather(*[analyze_pair(exchange, pair, semaphore, manual_check=False) for pair in pairs])
-        
+
         valid_candidates = [r for r in results if r and r[0] is not None]
         valid_candidates.sort(key=lambda r: r[0].get("rr2", 2.0) * min(r[0].get("vol_ratio", 1.0), 3.5), reverse=True)
-        
+
         now = time.time()
         state_changed = False
 
@@ -688,7 +709,7 @@ async def scan_entire_market(chat_id: Optional[int] = None):
                 break
             direction = trade["direction"]
             cache_key = f"{trade['symbol']}_{direction}"
-            
+
             if cache_key in active_trades:
                 skipped_existing += 1
                 continue
@@ -744,7 +765,7 @@ async def build_closed_chart_bytes(exchange: ccxt.bingx, pair: str, trade: dict,
             if len(ohlcv_1h) >= 50:
                 r_1h, s_1h, demand_zones, supply_zones = find_liquidity_zones(pd.DataFrame(ohlcv_1h, columns=["ts", "open", "high", "low", "close", "vol"]))
                 res_fmt, sup_fmt = [p_fmt(r) for r in r_1h], [p_fmt(s) for s in s_1h]
-                
+
             return await asyncio.to_thread(render_trade_chart, df, trade, res_fmt, sup_fmt, demand_zones, supply_zones, rsi_now, 1.0, status_label, False)
         except Exception as e:
             logging.warning(f"Попытка {attempt + 1}/3 графика {trade['symbol']}: {e}")
@@ -768,11 +789,11 @@ async def check_and_process_trades(lookback_candles: int = 4):
             ticker = tickers.get(pair)
             if not ticker or not ticker.get("last"):
                 continue
-                
+
             curr_price = float(ticker["last"])
             high_check = low_check = curr_price
             since_ts = float(t.get("tp1_time") or t["created_at"])
-            
+
             try:
                 candles = await exchange.fetch_ohlcv(pair, timeframe="5m", limit=lookback_candles)
                 for candle in candles:
@@ -794,7 +815,7 @@ async def check_and_process_trades(lookback_candles: int = 4):
                     t["realized_r"] = round(float(t["rr1"]) * 0.50, 3)
                     state_changed = True
                     just_hit_tp1 = True
-                    
+
                     for sub_id in list(subscribers):
                         cfg = get_user_cfg(sub_id)
                         s = calc_personal_sizing(t, cfg)
@@ -826,7 +847,7 @@ async def check_and_process_trades(lookback_candles: int = 4):
                     stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["risk_usdt"] * final_r, 2)
                     closed_label = f"TP1 + TP2 ВЗЯТЫ (+{final_r}R)"
                     closed_chart = await build_closed_chart_bytes(exchange, pair, t, closed_label)
-                    
+
                     for sub_id in list(subscribers):
                         cfg = get_user_cfg(sub_id)
                         s = calc_personal_sizing(t, cfg)
@@ -847,7 +868,7 @@ async def check_and_process_trades(lookback_candles: int = 4):
                     stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["risk_usdt"] * final_r, 2)
                     closed_label = f"TP1 + ОСТАТОК В БУ (+{final_r}R)"
                     closed_chart = await build_closed_chart_bytes(exchange, pair, t, closed_label)
-                    
+
                     for sub_id in list(subscribers):
                         cfg = get_user_cfg(sub_id)
                         notify_text = (
@@ -865,7 +886,7 @@ async def check_and_process_trades(lookback_candles: int = 4):
                     stats_data["total_pnl"] = round(stats_data["total_pnl"] - t["risk_usdt"], 2)
                     closed_label = "STOP-LOSS (-1R)"
                     closed_chart = await build_closed_chart_bytes(exchange, pair, t, closed_label)
-                    
+
                     for sub_id in list(subscribers):
                         cfg = get_user_cfg(sub_id)
                         s = calc_personal_sizing(t, cfg)
@@ -912,7 +933,6 @@ async def cmd_start(message: types.Message):
     cfg = get_user_cfg(message.from_user.id)
     awaiting_coin_input.discard(message.from_user.id)
     save_state()
-    
     mode_now = "🟢 Активен (окно новых входов 08:00–21:00)" if is_entry_window() else "🌙 Ночной режим (пауза новых входов до 08:00)"
     await message.answer(
         f"🎯 Снайпер Trend Sweep 1H+15m (Строго по тренду + БУ) запущен!\n\n"
@@ -960,7 +980,7 @@ async def btn_scan_all(message: types.Message):
     subscribers.add(message.from_user.id)
     get_user_cfg(message.from_user.id)
     save_state()
-    
+
     if is_entry_window():
         await message.answer("⏳ Ищу снятие ликвидности строго по тренду (1H + 15m выше/ниже EMA 50)...")
         await scan_entire_market(chat_id=message.chat.id)
@@ -989,7 +1009,7 @@ async def btn_active_trades(message: types.Message):
     if not active_trades:
         await message.answer("📭 Сейчас нет активных сделок на отслеживании.")
         return
-        
+
     exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
     try:
         tickers = await exchange.fetch_tickers()
@@ -1016,7 +1036,7 @@ async def btn_stats(message: types.Message):
     winrate = (stats_data["wins"] / total_closed * 100) if total_closed > 0 else 0.0
     personal_pnl = round(cfg["deposit"] - cfg["start_deposit"], 2)
     sign = "+" if personal_pnl >= 0 else ""
-    
+
     await message.answer(
         f"📊 Статистика Trend Sweep 1H+15m (закрыто: {total_closed}):\n\n"
         f"• Прибыльных сделок (TP / БУ+): {stats_data['wins']}\n"
@@ -1046,7 +1066,7 @@ async def btn_rm_settings(message: types.Message):
     awaiting_coin_input.discard(message.from_user.id)
     cfg = get_user_cfg(message.from_user.id)
     risk_usd = cfg["deposit"] * (cfg["risk_pct"] / 100)
-    
+
     await message.answer(
         f"💼 Твои личные настройки риск-менеджмента:\n"
         f"• Депозит: {cfg['deposit']:.2f} USDT | Риск: {cfg['risk_pct']}% ({risk_usd:.2f} USDT)\n"
@@ -1084,17 +1104,17 @@ async def handle_coin_query(message: types.Message):
     if not message.text:
         return
     text_upper = message.text.strip().upper()
-    
+
     if len(text_upper) > 4 and text_upper.endswith("USDT"):
         symbol = text_upper.replace("/USDT", "").replace("USDT", "")
     else:
         symbol = text_upper
-        
+
     if not symbol.isalnum() or len(symbol) > 12:
         if message.from_user.id in awaiting_coin_input:
             await message.answer("⚠️ Введите тикер монеты латиницей, например: SOL или SUI.", parse_mode="HTML")
         return
-        
+
     awaiting_coin_input.discard(message.from_user.id)
     wait_msg = await message.answer(f"⏳ Строю карту тренда и ликвидности для {symbol}/USDT...", parse_mode="HTML")
     exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
@@ -1104,13 +1124,13 @@ async def handle_coin_query(message: types.Message):
         if pair not in exchange.markets:
             await wait_msg.edit_text(f"❌ Пара {symbol}/USDT не найдена на BingX.", parse_mode="HTML")
             return
-            
+
         trade, report, chart_bytes = await analyze_pair(exchange, pair, asyncio.Semaphore(1), manual_check=True)
         try:
             await wait_msg.delete()
         except Exception:
             pass
-            
+
         if report and chart_bytes:
             await send_signal_with_chart(message.chat.id, report, chart_bytes, symbol, "analysis")
         elif report:
