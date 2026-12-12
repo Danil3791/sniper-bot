@@ -30,6 +30,8 @@ TF_HTF = "1h"
 SCAN_INTERVAL_SEC = 120
 TRACKER_INTERVAL_SEC = 20
 MIN_24H_VOLUME_USDT = 1_000_000
+MAX_24H_VOLUME_USDT = 45_000_000
+MIN_24H_CHANGE_PCT = 5.0
 MAX_CONCURRENT_REQUESTS = 4
 MAX_OPEN_TRADES = 3
 SAME_SIDE_COOLDOWN_SEC = 600
@@ -362,16 +364,16 @@ def calculate_fixed_margin_rm(exchange: ccxt.bingx, pair: str, entry: float, sl:
     min_cost = float(limits.get("cost", {}).get("min") or 2.0)
     sl_dist_pct = (abs(entry - sl) / entry) * 100.0
 
-    if sl_dist_pct < 0.75:
-        return False, f"Слишком узкий 5m стоп ({sl_dist_pct:.2f}% < 0.75%)", 1, 0.0, 0.0, 0.0
-    if sl_dist_pct > 2.80:
-        return False, f"Слишком широкий 5m стоп ({sl_dist_pct:.2f}% > 2.80%)", 1, 0.0, 0.0, 0.0
+    if sl_dist_pct < 1.45:
+        return False, f"Мелкий стоп ({sl_dist_pct:.2f}% < 1.45%, слабый ход)", 1, 0.0, 0.0, 0.0
+    if sl_dist_pct > 3.60:
+        return False, f"Слишком широкий 5m стоп ({sl_dist_pct:.2f}% > 3.60%)", 1, 0.0, 0.0, 0.0
 
     margin_usdt = deposit * (margin_pct / 100.0)
     if margin_usdt < 0.5:
         return False, f"Маржа ({margin_usdt:.2f}$) слишком мала", 1, 0.0, 0.0, 0.0
 
-    safe_lev = max(10, min(int(45.0 / sl_dist_pct), max_lev_exchange, 20))
+    safe_lev = max(12, min(int(50.0 / sl_dist_pct), max_lev_exchange, 20))
     pos_usdt = margin_usdt * safe_lev
     risk_usdt = pos_usdt * (sl_dist_pct / 100.0)
 
@@ -478,7 +480,7 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
 
             curr = df_5m.iloc[-2]
             prev = df_5m.iloc[-3]
-            swing_win = df_5m.iloc[-12:-1]
+            swing_win = df_5m.iloc[-14:-1]
             price = float(df_5m.iloc[-1]["close"])
             vol_ratio = float(curr["vol"] / curr["VOL_SMA"]) if curr["VOL_SMA"] > 0 else 1.0
             rsi_val = float(curr["RSI"])
@@ -672,11 +674,10 @@ async def get_all_liquid_futures(exchange: ccxt.bingx) -> List[str]:
             t_info = tickers.get(pair, {})
             quote_vol = float(t_info.get("quoteVolume") or 0.0)
             chg_24h = abs(float(t_info.get("percentage") or 0.0))
-            if quote_vol >= MIN_24H_VOLUME_USDT:
-                score = chg_24h * np.log1p(quote_vol / 1_000_000.0)
-                valid_pairs.append((pair, score))
+            if MIN_24H_VOLUME_USDT <= quote_vol <= MAX_24H_VOLUME_USDT and chg_24h >= MIN_24H_CHANGE_PCT:
+                valid_pairs.append((pair, chg_24h))
     valid_pairs.sort(key=lambda x: x[1], reverse=True)
-    return [p for p, _ in valid_pairs[:150]]
+    return [p for p, _ in valid_pairs[:100]]
 
 
 async def scan_entire_market(chat_id: Optional[int] = None):
@@ -695,7 +696,7 @@ async def scan_entire_market(chat_id: Optional[int] = None):
     found_new_signals, skipped_existing = 0, 0
     try:
         pairs = await get_all_liquid_futures(exchange)
-        logging.info(f"Сканирование {len(pairs)} активных альтов BingX на 5m скальп по тренду 1H...")
+        logging.info(f"Сканирование {len(pairs)} волатильных малокапов BingX на 5m скальп...")
         results = await asyncio.gather(*[analyze_pair(exchange, pair, semaphore, manual_check=False) for pair in pairs])
 
         valid_candidates = [r for r in results if r and r[0] is not None]
@@ -736,9 +737,9 @@ async def scan_entire_market(chat_id: Optional[int] = None):
 
         if chat_id and found_new_signals == 0:
             if skipped_existing:
-                summary = f"🏁 Проверено {len(pairs)} активных альтов BingX. Новых скальпов нет ({skipped_existing} уже в работе)."
+                summary = f"🏁 Проверено {len(pairs)} резких малокапов BingX. Новых скальпов нет ({skipped_existing} уже в работе)."
             else:
-                summary = f"🏁 Проверено {len(pairs)} активных альтов BingX. Чистого 5m скальпа по тренду 1H сейчас нет."
+                summary = f"🏁 Проверено {len(pairs)} резких малокапов BingX. Чистого 5m скальпа по тренду 1H сейчас нет."
             await bot.send_message(chat_id, summary, parse_mode="HTML")
 
     except Exception as e:
@@ -938,9 +939,9 @@ async def cmd_start(message: types.Message):
 
     mode_now = "🟢 Активен (окно новых входов 08:00–21:00)" if is_entry_window() else "🌙 Ночной режим (пауза новых входов до 08:00)"
     await message.answer(
-        f"🎯 5m Скальп-Снайпер по тренду 1H (Маржа 10% депо · 2 тейка + БУ) запущен!\n\n"
+        f"🎯 5m Скальп-Снайпер по резким малокапам (Маржа 10% депо · 2 тейка + БУ) запущен!\n\n"
         f"• Статус сейчас: {mode_now}\n"
-        f"• Защита от контртренда: LONG только по растущему 1H+5m, SHORT — только по падающему\n"
+        f"• Отбор монет: объём 1M$–45M$ и ход >= 5% за 24ч (без тяжёлых ARB/SUI/AVAX)\n"
         f"• Твой депозит: {cfg['deposit']:.2f}$ · Маржа на вход: {cfg.get('margin_pct', 10.0):.0f}%\n"
         f"• Безопасная остановка сервера: /stop",
         reply_markup=get_main_keyboard(),
@@ -986,7 +987,7 @@ async def btn_scan_all(message: types.Message):
     save_state()
 
     if is_entry_window():
-        await message.answer("⏳ Сканирую 150 активных альтов на 5m скальп по тренду 1H с целью в 1H FVG...")
+        await message.answer("⏳ Сканирую резкие малокапы (1M$–45M$ · ход >= 5%) на 5m скальп...")
         await scan_entire_market(chat_id=message.chat.id)
     else:
         now_str = datetime.now(LOCAL_TZ).strftime("%H:%M")
@@ -1002,7 +1003,7 @@ async def btn_ask_coin(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
     awaiting_coin_input.add(message.from_user.id)
-    await message.answer("✍️ Введите тикер монеты (например: AKE, POWER, TRUST) — покажу 5m скальп-карту:", parse_mode="HTML")
+    await message.answer("✍️ Введите тикер монеты (например: POWER, SKYAI, TRUST) — покажу 5m скальп-карту:", parse_mode="HTML")
 
 
 @dp.message(F.text == "📈 Активные сделки")
@@ -1131,7 +1132,7 @@ async def handle_coin_query(message: types.Message):
 
     if not symbol.isalnum() or len(symbol) > 12:
         if message.from_user.id in awaiting_coin_input:
-            await message.answer("⚠️ Введите тикер монеты латиницей, например: AKE или POWER.", parse_mode="HTML")
+            await message.answer("⚠️ Введите тикер монеты латиницей, например: POWER или SKYAI.", parse_mode="HTML")
         return
 
     awaiting_coin_input.discard(message.from_user.id)
