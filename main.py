@@ -27,13 +27,13 @@ ENTRY_START_HOUR = 8
 ENTRY_END_HOUR = 23
 SCAN_INTERVAL_SEC = 300
 TRACKER_INTERVAL_SEC = 30
-MIN_24H_VOLUME_USDT = 3_000_000
+MIN_24H_VOLUME_USDT = 4_000_000
 MAX_CONCURRENT_REQUESTS = 4
 MAX_OPEN_TRADES = 3
 MAX_PER_SIDE = 2
 SAME_SIDE_COOLDOWN_SEC = 1800
 
-DEFAULT_USER_CFG = {"deposit": 10.00, "start_deposit": 10.0, "margin_pct": 10.0}
+DEFAULT_USER_CFG = {"deposit": 10.00, "start_deposit": 10.0, "margin_pct": 20.0}
 user_configs: Dict[str, dict] = {}
 stats_data = {"wins": 0, "losses": 0, "total_pnl": 0.0}
 
@@ -53,7 +53,7 @@ def get_user_cfg(user_id: int) -> dict:
         user_configs[uid_str] = dict(DEFAULT_USER_CFG)
     cfg = user_configs[uid_str]
     if "margin_pct" not in cfg:
-        cfg["margin_pct"] = 10.0
+        cfg["margin_pct"] = 20.0
     return cfg
 
 
@@ -121,7 +121,7 @@ def load_state():
 def get_main_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="🚀 Искать пробой 24ч (1H)"), KeyboardButton(text="🔍 Анализ монеты")],
+            [KeyboardButton(text="🚀 Искать пробой 48ч + BTC"), KeyboardButton(text="🔍 Анализ монеты")],
             [KeyboardButton(text="📈 Активные сделки"), KeyboardButton(text="📊 Статистика сделок")],
             [KeyboardButton(text="⚙️ Мой депозит и маржа")],
         ],
@@ -182,8 +182,8 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, donch_hi: float, don
         a.grid(True, color="#232836", linestyle="--", linewidth=0.55, alpha=0.75)
         a.set_axisbelow(True)
 
-    ax.text(0.5, 0.52, f"{trade['symbol']}/USDT · 1H BREAKOUT", transform=ax.transAxes,
-            fontsize=24, color="#ffffff", alpha=0.035, ha="center", va="center",
+    ax.text(0.5, 0.52, f"{trade['symbol']}/USDT · 1H 48H-CHANNEL", transform=ax.transAxes,
+            fontsize=22, color="#ffffff", alpha=0.035, ha="center", va="center",
             fontweight="bold", zorder=0)
 
     vols = plot_df["vol"].astype(float).values if "vol" in plot_df.columns else np.zeros(n_candles)
@@ -242,7 +242,7 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, donch_hi: float, don
         ax.text(0.6, trade["entry"], f" ЦЕНА: {trade['entry']} ", color="#ffffff", fontsize=8.5,
                 fontweight="bold", va="bottom",
                 bbox=dict(facecolor="#0284c7", edgecolor="none", boxstyle="round,pad=0.25"), zorder=7)
-        title_txt = f"BingX Futures · {trade['symbol']}/USDT · КАНАЛ 24Ч (1H) · ADX {adx_val:.1f}"
+        title_txt = f"BingX Futures · {trade['symbol']}/USDT · КАНАЛ 48Ч (1H) · ADX {adx_val:.1f}"
     else:
         is_long = trade["direction"] == "LONG"
         is_be = abs(float(trade["sl"]) - float(trade["entry"])) < 1e-12
@@ -265,9 +265,9 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, donch_hi: float, don
 
         ax.text(lx, trade["tp1"], f" TP1 (50%+БУ · 1.0R): {trade['tp1']} ", color="#0f172a", fontsize=7.8, fontweight="bold",
                 va="center", bbox=dict(facecolor="#69f0ae", edgecolor="none", boxstyle="round,pad=0.22"), zorder=9)
-        ax.text(lx, trade["tp2"], f" TP2 (50% · 1.8R): {trade['tp2']} ", color="#0f172a", fontsize=8.0, fontweight="bold",
+        ax.text(lx, trade["tp2"], f" TP2 (50% · 2.0R): {trade['tp2']} ", color="#0f172a", fontsize=8.0, fontweight="bold",
                 va="center", bbox=dict(facecolor="#00e676", edgecolor="none", boxstyle="round,pad=0.24"), zorder=9)
-        ax.text(lx, sl_draw, f" SL (2x ATR): {sl_draw} ", color="#ffffff", fontsize=7.8, fontweight="bold",
+        ax.text(lx, sl_draw, f" SL (2.2x ATR): {sl_draw} ", color="#ffffff", fontsize=7.8, fontweight="bold",
                 va="center", bbox=dict(facecolor="#e11d48", edgecolor="none", boxstyle="round,pad=0.22"), zorder=9)
         entry_label = f" ВХОД / БУ: {trade['entry']} " if is_be else f" ВХОД: {trade['entry']} "
         ax.text(lx, trade["entry"], entry_label, color="#ffffff", fontsize=7.8, fontweight="bold",
@@ -294,9 +294,9 @@ def render_trade_chart(df_chart: pd.DataFrame, trade: dict, donch_hi: float, don
     if closed_status:
         footer_text = f"ИТОГ СДЕЛКИ: {closed_status}   |   ADX 1H: {adx_val:.1f}   |   RSI 1H: {rsi_val:.1f}"
     elif preview_only:
-        footer_text = f"Обзор 1H Канала   |   ADX: {adx_val:.1f} (нужно >24)   |   Объем: x{vol_ratio:.1f}   |   RSI: {rsi_val:.1f}"
+        footer_text = f"Обзор 1H Канала 48ч   |   ADX: {adx_val:.1f} (нужно >30)   |   Объем: x{vol_ratio:.1f}"
     else:
-        footer_text = f"Сетап: Пробой 24ч канала по тренду 4H   |   ADX: {adx_val:.1f}   |   Объем: x{vol_ratio:.1f}"
+        footer_text = f"Сетап: Пробой 48ч канала по тренду BTC + 4H   |   ADX: {adx_val:.1f}   |   Объем: x{vol_ratio:.1f}"
 
     fig.text(0.5, 0.028, footer_text, ha="center", va="center", color="#e2e8f0", fontsize=8.8, fontweight="bold",
              bbox=dict(facecolor="#1e293b", edgecolor="#334155", linewidth=1.0, boxstyle="round,pad=0.55"))
@@ -316,16 +316,16 @@ def calculate_breakout_rm(exchange: ccxt.bingx, pair: str, entry: float, sl: flo
     min_cost = float(limits.get("cost", {}).get("min") or 2.0)
     sl_dist_pct = (abs(entry - sl) / entry) * 100.0
 
-    if sl_dist_pct < 1.50:
-        return False, f"Слишком узкий стоп ({sl_dist_pct:.2f}% < 1.50%)", 1, 0.0, 0.0, 0.0
-    if sl_dist_pct > 6.50:
-        return False, f"Слишком широкий стоп ({sl_dist_pct:.2f}% > 6.50%)", 1, 0.0, 0.0, 0.0
+    if sl_dist_pct < 1.80:
+        return False, f"Слишком узкий стоп ({sl_dist_pct:.2f}% < 1.80%)", 1, 0.0, 0.0, 0.0
+    if sl_dist_pct > 7.50:
+        return False, f"Слишком широкий стоп ({sl_dist_pct:.2f}% > 7.50%)", 1, 0.0, 0.0, 0.0
 
     margin_usdt = deposit * (margin_pct / 100.0)
     if margin_usdt < 0.5:
         return False, f"Маржа ({margin_usdt:.2f}$) мала", 1, 0.0, 0.0, 0.0
 
-    safe_lev = max(8, min(int(60.0 / sl_dist_pct), max_lev_exchange, 20))
+    safe_lev = max(6, min(int(60.0 / sl_dist_pct), max_lev_exchange, 20))
     pos_usdt = margin_usdt * safe_lev
     risk_usdt = pos_usdt * (sl_dist_pct / 100.0)
 
@@ -339,7 +339,7 @@ def calculate_breakout_rm(exchange: ccxt.bingx, pair: str, entry: float, sl: flo
 
 def calc_personal_sizing(t: dict, cfg: dict) -> dict:
     dep = float(cfg["deposit"])
-    mpct = float(cfg.get("margin_pct", 10.0))
+    mpct = float(cfg.get("margin_pct", 20.0))
     base_sl = float(t.get("orig_sl") or t["sl"])
     sl_dist_pct = (abs(t["entry"] - base_sl) / t["entry"]) * 100.0
     margin_usdt = round(dep * (mpct / 100.0), 2)
@@ -347,7 +347,7 @@ def calc_personal_sizing(t: dict, cfg: dict) -> dict:
     pos_usdt = round(margin_usdt * lev, 2)
     risk_usdt = round(pos_usdt * (sl_dist_pct / 100.0), 2)
     p1 = risk_usdt * 1.00 * 0.50
-    p2 = risk_usdt * 1.80 * 0.50
+    p2 = risk_usdt * 2.00 * 0.50
     blended_profit = round(p1 + p2, 2)
     return {
         "deposit": dep, "margin_pct": mpct, "margin_usdt": margin_usdt,
@@ -382,15 +382,15 @@ def format_signal_message(t: dict, vol_ratio: float, rsi: float, adx: float, cfg
     tp2_pct = abs(t["tp2"] - t["entry"]) / t["entry"] * 100
     s = calc_personal_sizing(t, cfg)
     return (
-        f"{icon} 1H BREAKOUT + ADX ({adx:.1f}): {t['direction']} · {t['symbol']}/USDT\n"
+        f"{icon} 1H BREAKOUT 48Ч + BTC (ADX {adx:.1f}): {t['direction']} · {t['symbol']}/USDT\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"⚡ ПЛЕЧО: {t['leverage']}x  |  МАРЖА: {s['margin_usdt']:.2f}$ ({s['margin_pct']:.0f}% депо)\n"
         f"📦 Объём позы: {s['pos_usdt']:.2f}$ | Риск стопа: -{s['risk_usdt']:.2f}$\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"📍 ВХОД: {t['entry']}\n"
-        f"🛑 СТОП (2x ATR): {t['sl']} (-{sl_pct:.2f}%)\n"
+        f"🛑 СТОП (2.2x ATR): {t['sl']} (-{sl_pct:.2f}%)\n"
         f"🎯 TP1 (50% + SL в БУ · 1.0R): {t['tp1']} (+{tp1_pct:.2f}% · +{s['p1']:.2f}$)\n"
-        f"🎯 TP2 (50% финал · 1.8R): {t['tp2']} (+{tp2_pct:.2f}% · +{s['p2']:.2f}$)\n"
+        f"🎯 TP2 (50% финал · 2.0R): {t['tp2']} (+{tp2_pct:.2f}% · +{s['p2']:.2f}$)\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"💰 Суммарный профит TP1 + TP2: +{s['blended_profit']:.2f}$\n"
         f"🧠 {t['setup_type']}\n"
@@ -398,7 +398,23 @@ def format_signal_message(t: dict, vol_ratio: float, rsi: float, adx: float, cfg
     )
 
 
-async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semaphore, manual_check: bool = False):
+async def get_btc_regime(exchange: ccxt.bingx) -> Tuple[bool, bool]:
+    try:
+        ohlcv_btc = await exchange.fetch_ohlcv("BTC/USDT:USDT", timeframe="4h", limit=75)
+        if len(ohlcv_btc) < 55:
+            return False, False
+        df_btc = pd.DataFrame(ohlcv_btc, columns=["ts", "open", "high", "low", "close", "vol"])
+        e50 = calc_ema(df_btc["close"], 50)
+        btc_bull = (float(df_btc["close"].iloc[-2]) > float(e50.iloc[-2])) and (float(e50.iloc[-2]) > float(e50.iloc[-5]))
+        btc_bear = (float(df_btc["close"].iloc[-2]) < float(e50.iloc[-2])) and (float(e50.iloc[-2]) < float(e50.iloc[-5]))
+        return btc_bull, btc_bear
+    except Exception as e:
+        logging.error(f"Ошибка проверки тренда BTC: {e}")
+        return False, False
+
+
+async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semaphore,
+                       btc_bull: bool, btc_bear: bool, manual_check: bool = False):
     async with semaphore:
         symbol = pair.split("/")[0]
         try:
@@ -411,8 +427,8 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             bull_4h = (float(df_4h["close"].iloc[-2]) > float(e50_4h.iloc[-2])) and (float(e50_4h.iloc[-2]) > float(e50_4h.iloc[-5]))
             bear_4h = (float(df_4h["close"].iloc[-2]) < float(e50_4h.iloc[-2])) and (float(e50_4h.iloc[-2]) < float(e50_4h.iloc[-5]))
 
-            ohlcv_1h = await exchange.fetch_ohlcv(pair, timeframe="1h", limit=90)
-            if len(ohlcv_1h) < 55:
+            ohlcv_1h = await exchange.fetch_ohlcv(pair, timeframe="1h", limit=95)
+            if len(ohlcv_1h) < 60:
                 return None, f"❌ Недостаточно 1H свечей для {symbol}.", None
 
             df_1h = pd.DataFrame(ohlcv_1h, columns=["ts", "open", "high", "low", "close", "vol"])
@@ -423,8 +439,8 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             df_1h["VOL_SMA"] = calc_sma(df_1h["vol"], 20)
 
             curr = df_1h.iloc[-2]
-            donch_hi = float(df_1h["high"].iloc[-26:-2].max())
-            donch_lo = float(df_1h["low"].iloc[-26:-2].min())
+            donch_hi = float(df_1h["high"].iloc[-50:-2].max())
+            donch_lo = float(df_1h["low"].iloc[-50:-2].min())
             price = float(df_1h.iloc[-1]["close"])
             vol_ratio = float(curr["vol"] / curr["VOL_SMA"]) if curr["VOL_SMA"] > 0 else 1.0
             rsi_val = float(curr["RSI"])
@@ -432,16 +448,12 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             adx_val = float(curr["ADX"])
             p_fmt = lambda v: float(exchange.price_to_precision(pair, v))
 
-            c_open, c_close = float(curr["open"]), float(curr["close"])
-            c_low, c_high = float(curr["low"]), float(curr["high"])
-            c_body = abs(c_close - c_open)
-            c_range = max(c_high - c_low, 1e-12)
-            body_ok = (c_body / c_range) >= 0.42
-            vol_ok = 1.15 <= vol_ratio <= 5.0
-            adx_ok = adx_val >= 24.0
+            c_close = float(curr["close"])
+            vol_ok = 1.20 <= vol_ratio <= 5.0
+            adx_ok = adx_val >= 30.0
 
-            is_long_break = bull_4h and adx_ok and (c_close > donch_hi) and (price >= donch_hi) and vol_ok and body_ok and (rsi_val <= 72.0)
-            is_short_break = bear_4h and adx_ok and (c_close < donch_lo) and (price <= donch_lo) and vol_ok and body_ok and (rsi_val >= 28.0)
+            is_long_break = btc_bull and bull_4h and adx_ok and (c_close > donch_hi) and (price >= donch_hi) and vol_ok and (rsi_val <= 72.0)
+            is_short_break = btc_bear and bear_4h and adx_ok and (c_close < donch_lo) and (price <= donch_lo) and vol_ok and (rsi_val >= 28.0)
 
             if not (is_long_break or is_short_break) and not manual_check:
                 return None, "", None
@@ -452,22 +464,22 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             setup_text = ""
 
             if direction == "LONG":
-                sl = price - 2.0 * atr_val
+                sl = price - 2.2 * atr_val
                 risk_dist = price - sl
                 tp1 = price + risk_dist * 1.00
-                tp2 = price + risk_dist * 1.80
-                setup_text = f"Пробой 24ч максимума ({p_fmt(donch_hi)}) по тренду 4H с силой тренда ADX {adx_val:.1f}."
+                tp2 = price + risk_dist * 2.00
+                setup_text = f"Пробой 48ч максимума ({p_fmt(donch_hi)}) при бычьем BTC + 4H и ADX {adx_val:.1f}."
             elif direction == "SHORT":
-                sl = price + 2.0 * atr_val
+                sl = price + 2.2 * atr_val
                 risk_dist = sl - price
                 tp1 = price - risk_dist * 1.00
-                tp2 = price - risk_dist * 1.80
-                setup_text = f"Пробой 24ч минимума ({p_fmt(donch_lo)}) по тренду 4H с силой тренда ADX {adx_val:.1f}."
+                tp2 = price - risk_dist * 2.00
+                setup_text = f"Пробой 48ч минимума ({p_fmt(donch_lo)}) при медвежьем BTC + 4H и ADX {adx_val:.1f}."
 
             if direction:
                 ref_cfg = get_primary_cfg()
                 ok, rm_msg, lev, margin, pos_usdt, risk_usdt = calculate_breakout_rm(
-                    exchange, pair, price, sl, ref_cfg["deposit"], ref_cfg.get("margin_pct", 10.0)
+                    exchange, pair, price, sl, ref_cfg["deposit"], ref_cfg.get("margin_pct", 20.0)
                 )
                 if ok:
                     trade = {
@@ -508,31 +520,28 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
                 tickers = await exchange.fetch_tickers([pair])
                 chg_24h = float(tickers.get(pair, {}).get("percentage") or 0.0)
                 chg_sign = "+" if chg_24h >= 0 else ""
-                if bull_4h:
-                    t4_str = "Восходящий 🟢 (ищем пробой верхнего 24ч канала)"
-                elif bear_4h:
-                    t4_str = "Нисходящий 🔴 (ищем пробой нижнего 24ч канала)"
-                else:
-                    t4_str = "Флэт ⚪ (входы на паузе)"
+                btc_str = "Бычий 🟢 (разрешены LONG)" if btc_bull else ("Медвежий 🔴 (разрешены SHORT)" if btc_bear else "Флэт ⚪ (рынок на паузе)")
+                t4_str = "Восходящий 🟢" if bull_4h else ("Нисходящий 🔴" if bear_4h else "Флэт ⚪")
                 safe_reason = html.escape(reject_reason) if reject_reason else ""
                 why_no = (
                     f"Причина пропуска: {safe_reason}."
                     if safe_reason
-                    else f"Сейчас нет пробоя 24ч канала при ADX >= 24 (текущий ADX: {adx_val:.1f})."
+                    else f"Сейчас нет пробоя 48ч канала по тренду BTC при ADX >= 30 (текущий ADX: {adx_val:.1f})."
                 )
                 preview_trade = {
                     "symbol": symbol, "direction": "LONG" if bull_4h else "SHORT",
                     "entry": p_fmt(price), "sl": p_fmt(price), "orig_sl": p_fmt(price),
-                    "tp1": p_fmt(price), "tp2": p_fmt(price), "leverage": 15, "created_at": time.time(),
+                    "tp1": p_fmt(price), "tp2": p_fmt(price), "leverage": 12, "created_at": time.time(),
                 }
                 preview_chart = await asyncio.to_thread(
                     render_trade_chart, df_1h, preview_trade, p_fmt(donch_hi), p_fmt(donch_lo), adx_val, rsi_val, vol_ratio, None, True
                 )
                 report = (
-                    f"🔎 КАРТА КАНАЛА 24Ч (1H + 4H): {symbol}/USDT (24ч: {chg_sign}{chg_24h:.2f}%)\n"
+                    f"🔎 КАРТА КАНАЛА 48Ч (1H + BTC): {symbol}/USDT (24ч: {chg_sign}{chg_24h:.2f}%)\n"
                     f"━━━━━━━━━━━━━━━━━━━━\n"
-                    f"• Текущая цена: {p_fmt(price)} | Тренд 4H: {t4_str}\n"
-                    f"• Верхняя граница 24ч: {p_fmt(donch_hi)} | Нижняя: {p_fmt(donch_lo)}\n"
+                    f"• Поводырь BTC (4H): {btc_str}\n"
+                    f"• Монета: {p_fmt(price)} | Тренд 4H: {t4_str}\n"
+                    f"• Верхняя граница 48ч: {p_fmt(donch_hi)} | Нижняя: {p_fmt(donch_lo)}\n"
                     f"• Сила тренда ADX (1H): {adx_val:.1f} · Объём: x{vol_ratio:.2f} · RSI: {rsi_val:.1f}\n"
                     f"━━━━━━━━━━━━━━━━━━━━\n"
                     f"({why_no})"
@@ -586,7 +595,7 @@ async def scan_entire_market(chat_id: Optional[int] = None):
         return
     if len(active_trades) >= MAX_OPEN_TRADES:
         if chat_id:
-            await bot.send_message(chat_id, f"🛡 Открыт максимум сделок ({len(active_trades)}/{MAX_OPEN_TRADES}: макс. 1 LONG и 1 SHORT). См. «📈 Активные сделки».", parse_mode="HTML")
+            await bot.send_message(chat_id, f"🛡 Открыт максимум сделок ({len(active_trades)}/{MAX_OPEN_TRADES}). См. «📈 Активные сделки».", parse_mode="HTML")
         return
 
     exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
@@ -594,11 +603,17 @@ async def scan_entire_market(chat_id: Optional[int] = None):
     found_new_signals, skipped_existing = 0, 0
     try:
         pairs = await get_all_liquid_futures(exchange)
-        logging.info(f"Сканирование {len(pairs)} пар BingX на 1H пробой 24ч канала + ADX > 24...")
-        results = await asyncio.gather(*[analyze_pair(exchange, pair, semaphore, manual_check=False) for pair in pairs])
+        btc_bull, btc_bear = await get_btc_regime(exchange)
+        if not (btc_bull or btc_bear):
+            if chat_id:
+                await bot.send_message(chat_id, "⚪ Поводырь BTC сейчас во флэте на 4H — новые пробои на паузе для защиты депозита.", parse_mode="HTML")
+            return
+
+        logging.info(f"Сканирование {len(pairs)} пар BingX (BTC_BULL={btc_bull}, BTC_BEAR={btc_bear})...")
+        results = await asyncio.gather(*[analyze_pair(exchange, pair, semaphore, btc_bull, btc_bear, manual_check=False) for pair in pairs])
 
         valid_candidates = [r for r in results if r and r[0] is not None]
-        valid_candidates.sort(key=lambda r: r[0].get("adx_val", 24.0) * min(r[0].get("vol_ratio", 1.0), 3.5), reverse=True)
+        valid_candidates.sort(key=lambda r: r[0].get("adx_val", 30.0) * min(r[0].get("vol_ratio", 1.0), 3.5), reverse=True)
 
         now = time.time()
         state_changed = False
@@ -628,7 +643,7 @@ async def scan_entire_market(chat_id: Optional[int] = None):
             for sub_id in targets:
                 try:
                     personal_text = format_signal_message(
-                        trade, trade.get("vol_ratio", 1.0), trade.get("rsi_val", 50.0), trade.get("adx_val", 25.0), get_user_cfg(sub_id)
+                        trade, trade.get("vol_ratio", 1.0), trade.get("rsi_val", 50.0), trade.get("adx_val", 30.0), get_user_cfg(sub_id)
                     )
                     await send_signal_with_chart(sub_id, personal_text, chart_bytes, trade["symbol"], "setup")
                 except Exception as e:
@@ -638,10 +653,11 @@ async def scan_entire_market(chat_id: Optional[int] = None):
             save_state()
 
         if chat_id and found_new_signals == 0:
+            btc_mode = "БЫЧИЙ (ищем LONG)" if btc_bull else "МЕДВЕЖИЙ (ищем SHORT)"
             if skipped_existing:
-                summary = f"🏁 Проверено {len(pairs)} пар BingX. Новых пробоев 24ч канала нет ({skipped_existing} уже в работе)."
+                summary = f"🏁 BTC: {btc_mode}. Проверено {len(pairs)} пар — новых пробоев 48ч канала нет ({skipped_existing} уже в работе)."
             else:
-                summary = f"🏁 Проверено {len(pairs)} пар BingX. Чистого пробоя 24ч канала при ADX >= 24 сейчас нет."
+                summary = f"🏁 BTC: {btc_mode}. Проверено {len(pairs)} пар — чистого пробоя 48ч канала при ADX >= 30 сейчас нет."
             await bot.send_message(chat_id, summary, parse_mode="HTML")
 
     except Exception as e:
@@ -664,7 +680,7 @@ async def build_closed_chart_bytes(exchange: ccxt.bingx, pair: str, trade: dict,
             rsi_now = float(df["RSI"].iloc[-1]) if not np.isnan(df["RSI"].iloc[-1]) else 50.0
             d_hi = float(trade.get("donch_hi") or df["high"].max())
             d_lo = float(trade.get("donch_lo") or df["low"].min())
-            adx_v = float(trade.get("adx_val") or 25.0)
+            adx_v = float(trade.get("adx_val") or 30.0)
             return await asyncio.to_thread(
                 render_trade_chart, df, trade, d_hi, d_lo, adx_v, rsi_now, 1.0, status_label, False
             )
@@ -743,10 +759,10 @@ async def check_and_process_trades(lookback_candles: int = 5):
                 state_changed = True
 
                 if hit_tp2:
-                    final_r = 1.40
+                    final_r = 1.50
                     stats_data["wins"] += 1
                     stats_data["total_pnl"] = round(stats_data["total_pnl"] + t["risk_usdt"] * final_r, 2)
-                    closed_label = "TP1 + TP2 ВЗЯТЫ (+1.4R)"
+                    closed_label = "TP1 + TP2 ВЗЯТЫ (+1.5R)"
                     closed_chart = await build_closed_chart_bytes(exchange, pair, t, closed_label)
 
                     for sub_id in list(subscribers):
@@ -754,7 +770,7 @@ async def check_and_process_trades(lookback_candles: int = 5):
                         s = calc_personal_sizing(t, cfg)
                         cfg["deposit"] = round(cfg["deposit"] + s["p2"], 2)
                         msg = (
-                            f"🏆 ОБА ТЕЙКА ВЗЯТЫ (TP2 · 1.8R)! · {t['symbol']}/USDT ({t['direction']})\n"
+                            f"🏆 ОБА ТЕЙКА ВЗЯТЫ (TP2 · 2.0R)! · {t['symbol']}/USDT ({t['direction']})\n"
                             f"• Финал 50%: +{s['p2']:.2f}$ | Суммарно: +{s['blended_profit']:.2f}$\n"
                             f"• Твой депозит: {cfg['deposit']:.2f}$"
                         )
@@ -836,10 +852,10 @@ async def cmd_start(message: types.Message):
 
     mode_now = "🟢 Активен (окно входов 08:00–23:00)" if is_entry_window() else "🌙 Ночной режим (пауза новых входов до 08:00)"
     await message.answer(
-        f"🎯 Снайпер 1H Пробоя 24ч канала + ADX > 24 (Винрейт бэктеста 69.8%!) запущен!\n\n"
+        f"🎯 Снайпер 1H Пробоя 48ч + Фильтр BTC + ADX > 30 (Маржа 20%) запущен!\n\n"
         f"• Статус сейчас: {mode_now}\n"
-        f"• Выход: 50% на TP1 (1.0R + перевод SL в БУ) · 50% на TP2 (1.8R)\n"
-        f"• Твой депозит: {cfg['deposit']:.2f}$ · Маржа на вход: {cfg.get('margin_pct', 10.0):.0f}%\n"
+        f"• Выход: 50% на TP1 (1.0R + перевод SL в БУ) · 50% на TP2 (2.0R)\n"
+        f"• Твой депозит: {cfg['deposit']:.2f}$ · Маржа на вход: {cfg.get('margin_pct', 20.0):.0f}%\n"
         f"• Безопасная остановка сервера: /stop",
         reply_markup=get_main_keyboard(),
         parse_mode="HTML"
@@ -865,16 +881,16 @@ async def cmd_reset_all(message: types.Message):
     for uid_str, cfg in user_configs.items():
         cfg["start_deposit"] = 10.0
         cfg["deposit"] = 10.0
-        cfg["margin_pct"] = 10.0
+        cfg["margin_pct"] = 20.0
     stats_data.update({"wins": 0, "losses": 0, "total_pnl": 0.0})
     active_trades.clear()
     sent_signals_cache.clear()
     last_direction_time.update({"LONG": 0.0, "SHORT": 0.0})
     save_state()
-    await message.answer("✅ Полный сброс выполнен: всем установлено 10.00$ (маржа 10%), сделки и статистика обнулены.", parse_mode="HTML")
+    await message.answer("✅ Полный сброс выполнен: всем установлено 10.00$ (маржа 20%), сделки и статистика обнулены.", parse_mode="HTML")
 
 
-@dp.message(F.text.in_({"🚀 Искать пробой 24ч (1H)", "🚀 Искать тренд-откат", "🚀 Искать ложный пробой"}))
+@dp.message(F.text.in_({"🚀 Искать пробой 48ч + BTC", "🚀 Искать пробой 24ч (1H)", "🚀 Искать тренд-откат"}))
 async def btn_scan_all(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
@@ -884,7 +900,7 @@ async def btn_scan_all(message: types.Message):
     save_state()
 
     if is_entry_window():
-        await message.answer("⏳ Сканирую 100 пар BingX на пробой 24ч канала (1H) при силе тренда ADX >= 24...")
+        await message.answer("⏳ Проверяю поводыря BTC (4H) и сканирую 100 пар BingX на пробой 48ч канала при ADX >= 30...")
         await scan_entire_market(chat_id=message.chat.id)
     else:
         now_str = datetime.now(LOCAL_TZ).strftime("%H:%M")
@@ -900,7 +916,7 @@ async def btn_ask_coin(message: types.Message):
     if not is_authorized(message.from_user.id):
         return
     awaiting_coin_input.add(message.from_user.id)
-    await message.answer("✍️ Введите тикер монеты (например: SOL, SUI, STRK, NEAR) — покажу канал 24ч и ADX:", parse_mode="HTML")
+    await message.answer("✍️ Введите тикер монеты (например: SOL, SUI, ONDO, NEAR) — покажу канал 48ч, BTC и ADX:", parse_mode="HTML")
 
 
 @dp.message(F.text == "📈 Активные сделки")
@@ -951,7 +967,7 @@ async def btn_stats(message: types.Message):
     sign = "+" if personal_pnl >= 0 else ""
 
     await message.answer(
-        f"📊 Статистика 1H Breakout + ADX>24 (закрыто: {total_closed}):\n\n"
+        f"📊 Статистика 1H Breakout 48ч + BTC (закрыто: {total_closed}):\n\n"
         f"• Прибыльных сделок (TP / БУ+): {stats_data['wins']}\n"
         f"• Стоп-лоссов: {stats_data['losses']}\n"
         f"• Винрейт: {winrate:.1f}%\n"
@@ -978,15 +994,15 @@ async def btn_rm_settings(message: types.Message):
         return
     awaiting_coin_input.discard(message.from_user.id)
     cfg = get_user_cfg(message.from_user.id)
-    mpct = cfg.get("margin_pct", 10.0)
+    mpct = cfg.get("margin_pct", 20.0)
     margin_usd = cfg["deposit"] * (mpct / 100.0)
 
     await message.answer(
         f"💼 Твои личные настройки захода:\n"
         f"• Депозит: {cfg['deposit']:.2f} USDT | Маржа на вход: {mpct:.0f}% ({margin_usd:.2f} USDT)\n"
-        f"• Фиксация: 50% на TP1 (1.0R + перевод SL в БУ) · 50% на TP2 (1.8R)\n"
-        f"• Окно входов: 08:00–23:00 (макс. 1 LONG и 1 SHORT одновременно)\n\n"
-        f"Изменить: /set ДЕПОЗИТ МАРЖА_% (пример: /set 10 10)",
+        f"• Фиксация: 50% на TP1 (1.0R + перевод SL в БУ) · 50% на TP2 (2.0R)\n"
+        f"• Фильтр рынка: только по тренду BTC (4H) + пробой 48ч канала + ADX >= 30\n\n"
+        f"Изменить: /set ДЕПОЗИТ МАРЖА_% (пример: /set 10 20)",
         parse_mode="HTML"
     )
 
@@ -997,7 +1013,7 @@ async def cmd_set(message: types.Message):
         return
     parts = message.text.split()
     if len(parts) != 3:
-        await message.answer("Формат: /set ДЕПОЗИТ МАРЖА_% (пример: /set 10 10)", parse_mode="HTML")
+        await message.answer("Формат: /set ДЕПОЗИТ МАРЖА_% (пример: /set 10 20)", parse_mode="HTML")
         return
     try:
         dep, mpct = float(parts[1]), float(parts[2])
@@ -1029,11 +1045,11 @@ async def handle_coin_query(message: types.Message):
 
     if not symbol.isalnum() or len(symbol) > 12:
         if message.from_user.id in awaiting_coin_input:
-            await message.answer("⚠️ Введите тикер монеты латиницей, например: SOL или NEAR.", parse_mode="HTML")
+            await message.answer("⚠️ Введите тикер монеты латиницей, например: SOL или ONDO.", parse_mode="HTML")
         return
 
     awaiting_coin_input.discard(message.from_user.id)
-    wait_msg = await message.answer(f"⏳ Проверяю 24ч канал и ADX (1H + 4H) для {symbol}/USDT...", parse_mode="HTML")
+    wait_msg = await message.answer(f"⏳ Проверяю поводыря BTC и 48ч канал (1H + 4H) для {symbol}/USDT...", parse_mode="HTML")
     exchange = ccxt.bingx({"options": {"defaultType": "swap"}, "enableRateLimit": True})
     try:
         await exchange.load_markets()
@@ -1042,7 +1058,8 @@ async def handle_coin_query(message: types.Message):
             await wait_msg.edit_text(f"❌ Пара {symbol}/USDT не найдена на BingX.", parse_mode="HTML")
             return
 
-        trade, report, chart_bytes = await analyze_pair(exchange, pair, asyncio.Semaphore(1), manual_check=True)
+        btc_bull, btc_bear = await get_btc_regime(exchange)
+        trade, report, chart_bytes = await analyze_pair(exchange, pair, asyncio.Semaphore(1), btc_bull, btc_bear, manual_check=True)
         try:
             await wait_msg.delete()
         except Exception:
