@@ -33,7 +33,7 @@ MAX_OPEN_TRADES = 3
 MAX_PER_SIDE = 2
 SAME_SIDE_COOLDOWN_SEC = 1800
 
-DEFAULT_USER_CFG = {"deposit": 10.00, "start_deposit": 10.0, "margin_pct": 20.0}
+DEFAULT_USER_CFG = {"deposit": 10.00, "start_deposit": 10.0, "margin_pct": 12.0}
 user_configs: Dict[str, dict] = {}
 stats_data = {"wins": 0, "losses": 0, "total_pnl": 0.0}
 
@@ -53,7 +53,7 @@ def get_user_cfg(user_id: int) -> dict:
         user_configs[uid_str] = dict(DEFAULT_USER_CFG)
     cfg = user_configs[uid_str]
     if "margin_pct" not in cfg:
-        cfg["margin_pct"] = 20.0
+        cfg["margin_pct"] = 12.0
     return cfg
 
 
@@ -339,7 +339,7 @@ def calculate_breakout_rm(exchange: ccxt.bingx, pair: str, entry: float, sl: flo
 
 def calc_personal_sizing(t: dict, cfg: dict) -> dict:
     dep = float(cfg["deposit"])
-    mpct = float(cfg.get("margin_pct", 20.0))
+    mpct = float(cfg.get("margin_pct", 12.0))
     base_sl = float(t.get("orig_sl") or t["sl"])
     sl_dist_pct = (abs(t["entry"] - base_sl) / t["entry"]) * 100.0
     margin_usdt = round(dep * (mpct / 100.0), 2)
@@ -479,7 +479,7 @@ async def analyze_pair(exchange: ccxt.bingx, pair: str, semaphore: asyncio.Semap
             if direction:
                 ref_cfg = get_primary_cfg()
                 ok, rm_msg, lev, margin, pos_usdt, risk_usdt = calculate_breakout_rm(
-                    exchange, pair, price, sl, ref_cfg["deposit"], ref_cfg.get("margin_pct", 20.0)
+                    exchange, pair, price, sl, ref_cfg["deposit"], ref_cfg.get("margin_pct", 12.0)
                 )
                 if ok:
                     trade = {
@@ -852,10 +852,10 @@ async def cmd_start(message: types.Message):
 
     mode_now = "🟢 Активен (окно входов 08:00–23:00)" if is_entry_window() else "🌙 Ночной режим (пауза новых входов до 08:00)"
     await message.answer(
-        f"🎯 Снайпер 1H Пробоя 48ч + Фильтр BTC + ADX > 30 (Маржа 20%) запущен!\n\n"
+        f"🎯 Снайпер 1H Пробоя 48ч + Фильтр BTC + ADX > 30 (Маржа 12%) запущен!\n\n"
         f"• Статус сейчас: {mode_now}\n"
         f"• Выход: 50% на TP1 (1.0R + перевод SL в БУ) · 50% на TP2 (2.0R)\n"
-        f"• Твой депозит: {cfg['deposit']:.2f}$ · Маржа на вход: {cfg.get('margin_pct', 20.0):.0f}%\n"
+        f"• Твой депозит: {cfg['deposit']:.2f}$ · Маржа на вход: {cfg.get('margin_pct', 12.0):.0f}%\n"
         f"• Безопасная остановка сервера: /stop",
         reply_markup=get_main_keyboard(),
         parse_mode="HTML"
@@ -881,13 +881,13 @@ async def cmd_reset_all(message: types.Message):
     for uid_str, cfg in user_configs.items():
         cfg["start_deposit"] = 10.0
         cfg["deposit"] = 10.0
-        cfg["margin_pct"] = 20.0
+        cfg["margin_pct"] = 12.0
     stats_data.update({"wins": 0, "losses": 0, "total_pnl": 0.0})
     active_trades.clear()
     sent_signals_cache.clear()
     last_direction_time.update({"LONG": 0.0, "SHORT": 0.0})
     save_state()
-    await message.answer("✅ Полный сброс выполнен: всем установлено 10.00$ (маржа 20%), сделки и статистика обнулены.", parse_mode="HTML")
+    await message.answer("✅ Полный сброс выполнен: всем установлено 10.00$ (маржа 12%), сделки и статистика обнулены.", parse_mode="HTML")
 
 
 @dp.message(F.text.in_({"🚀 Искать пробой 48ч + BTC", "🚀 Искать пробой 24ч (1H)", "🚀 Искать тренд-откат"}))
@@ -994,7 +994,7 @@ async def btn_rm_settings(message: types.Message):
         return
     awaiting_coin_input.discard(message.from_user.id)
     cfg = get_user_cfg(message.from_user.id)
-    mpct = cfg.get("margin_pct", 20.0)
+    mpct = cfg.get("margin_pct", 12.0)
     margin_usd = cfg["deposit"] * (mpct / 100.0)
 
     await message.answer(
@@ -1002,7 +1002,7 @@ async def btn_rm_settings(message: types.Message):
         f"• Депозит: {cfg['deposit']:.2f} USDT | Маржа на вход: {mpct:.0f}% ({margin_usd:.2f} USDT)\n"
         f"• Фиксация: 50% на TP1 (1.0R + перевод SL в БУ) · 50% на TP2 (2.0R)\n"
         f"• Фильтр рынка: только по тренду BTC (4H) + пробой 48ч канала + ADX >= 30\n\n"
-        f"Изменить: /set ДЕПОЗИТ МАРЖА_% (пример: /set 10 20)",
+        f"Изменить: /set ДЕПОЗИТ МАРЖА_% (пример: /set 10 12)",
         parse_mode="HTML"
     )
 
@@ -1013,7 +1013,7 @@ async def cmd_set(message: types.Message):
         return
     parts = message.text.split()
     if len(parts) != 3:
-        await message.answer("Формат: /set ДЕПОЗИТ МАРЖА_% (пример: /set 10 20)", parse_mode="HTML")
+        await message.answer("Формат: /set ДЕПОЗИТ МАРЖА_% (пример: /set 10 12)", parse_mode="HTML")
         return
     try:
         dep, mpct = float(parts[1]), float(parts[2])
