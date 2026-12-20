@@ -607,6 +607,7 @@ if __name__ == "__main__":
     while True:
         iteration += 1
         print(f"\n[LOOP #{iteration}] {datetime.now(LOCAL_TZ).strftime('%Y-%m-%d %H:%M:%S')} UTC+8")
+        check_tg_commands()
         try:
             run_bot()
         except Exception as e:
