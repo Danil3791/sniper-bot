@@ -7,10 +7,14 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: bingx-bot-main
+  cancel-in-progress: true
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 360   # 6h hard cap (команда сама завершится через 20400s = 5h40m)
+    timeout-minutes: 360
 
     steps:
       - name: Checkout
@@ -24,7 +28,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip
-          pip install ccxt numpy pandas matplotlib mplfinance requests
+          pip install ccxt numpy pandas matplotlib mplfinance six requests
 
       - name: Restore bot_state.json (cache)
         uses: actions/cache/restore@v4
