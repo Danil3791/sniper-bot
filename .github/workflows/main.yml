@@ -1,41 +1,50 @@
-name: Run Sniper Bot
+name: BingX Bot (Champion #0915)
 
 on:
   workflow_dispatch:
   schedule:
     - cron: '0 0,6,12,18 * * *'
+  push:
+    branches: [main]
 
 jobs:
-  bot:
+  run-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 360   # 6h hard cap (команда сама завершится через 20400s = 5h40m)
 
-      - uses: actions/setup-python@v5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Restore Bot State
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install ccxt numpy pandas matplotlib mplfinance requests
+
+      - name: Restore bot_state.json (cache)
         uses: actions/cache/restore@v4
         with:
           path: bot_state.json
-          key: sniper-state-${{ github.run_id }}
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            sniper-state-
+            bot-state-
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run Bot
+      - name: Run Bot (timeout 20400s ≈ 5h40m)
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ALLOWED_IDS: ${{ secrets.ALLOWED_IDS }}
+          PYTHONUNBUFFERED: "1"
         run: timeout 20400 python main.py || true
 
-      - name: Save Bot State
+      - name: Save bot_state.json (cache)
         if: always()
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: bot_state.json
-          key: sniper-state-${{ github.run_id }}
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}
