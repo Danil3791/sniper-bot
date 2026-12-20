@@ -16,7 +16,6 @@ import mplfinance as mpf
 import requests
 
 # === НАСТРОЙКИ БОТА (ЧЕМПИОН #0915) ===
-# Секреты из GitHub Actions: BOT_TOKEN, ALLOWED_IDS (через запятую)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 ALLOWED_IDS_RAW = os.environ.get("ALLOWED_IDS", "").strip()
 ALLOWED_IDS_LIST = [int(x.strip()) for x in ALLOWED_IDS_RAW.split(",") if x.strip().isdigit()]
@@ -26,31 +25,36 @@ CHAT_IDS = ALLOWED_IDS_LIST
 STATE_FILE = "bot_state.json"
 
 START_DEPOSIT = 10.0
-RISK_PCT = 0.065          # 6.5% базовый риск на сделку
-HEAT_SCALE = 0.55         # 0.55x риск для 3-й сделки в ту же сторону
-MAX_OPEN = 6              # макс. 6 сделок одновременно
-MAX_PER_SIDE = 3          # макс. 3 в одну сторону
+RISK_PCT = 0.065
+HEAT_SCALE = 0.55
+MAX_OPEN = 6
+MAX_PER_SIDE = 3
 LEV_CAP = 15
-FEE_ROUNDTRIP = 0.0016    # 0.16% (комиссия + проскальзывание + фандинг)
-BE_PLUS_R = 0.25          # перевод SL в +0.25R после взятия TP1
+FEE_ROUNDTRIP = 0.0016
+BE_PLUS_R = 0.25
 COOLDOWN_HOURS = 8
 TOP_N_COINS = 55
 
-# Расписание входов по Иркутску / Ангарску (UTC+8)
 LOCAL_TZ = timezone(timedelta(hours=8))
 ENTRY_HOUR_START = 14
 ENTRY_HOUR_END = 23
 
-# Бесконечный цикл + heartbeat
-LOOP_INTERVAL_SEC = 300           # 5 минут между итерациями
-HEARTBEAT_HOURS = [14, 18, 22]    # часы UTC+8 для периодического пульса
+LOOP_INTERVAL_SEC = 300
+HEARTBEAT_HOURS = [14, 18, 22]
 
 
 def load_state():
     if os.path.exists(STATE_FILE):
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+            if "paused" not in data:
+                data["paused"] = False
+            if "last_update_id" not in data:
+                data["last_update_id"] = 0
+            if "last_heartbeat_ts" not in data:
+                data["last_heartbeat_ts"] = 0
+            return data
         except Exception:
             pass
     return {
@@ -61,6 +65,7 @@ def load_state():
         "stats": {"wins": 0, "losses": 0, "total_pnl": 0.0},
         "last_update_id": 0,
         "last_heartbeat_ts": 0,
+        "paused": False,
     }
 
 
@@ -77,10 +82,6 @@ def save_state(state):
 
 
 def send_tg_message(text, photo_buf=None, chat_ids=None):
-    """
-    Отправка в Telegram. По умолчанию — всем CHAT_IDS (broadcast),
-    либо конкретным chat_ids (список) если передан.
-    """
     targets = chat_ids if chat_ids is not None else CHAT_IDS
     if not BOT_TOKEN or not targets:
         print("[TG MOCK]:", text)
@@ -98,9 +99,21 @@ def send_tg_message(text, photo_buf=None, chat_ids=None):
                 )
             else:
                 url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+                kb = {
+                    "keyboard": [
+                        [{"text": "📊 Статус"}, {"text": "⏸ Пауза / Старт"}],
+                        [{"text": "🔄 Сброс (10$)"}, {"text": "🛑 Стоп сессии"}]
+                    ],
+                    "resize_keyboard": True
+                }
                 requests.post(
                     url,
-                    data={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+                    data={
+                        "chat_id": chat_id,
+                        "text": text,
+                        "parse_mode": "HTML",
+                        "reply_markup": json.dumps(kb, ensure_ascii=False)
+                    },
                     timeout=15
                 )
         except Exception as e:
@@ -108,10 +121,11 @@ def send_tg_message(text, photo_buf=None, chat_ids=None):
 
 
 def send_welcome(state):
-    """Приветственное сообщение при старте сессии."""
     now_local = datetime.now(LOCAL_TZ)
     in_window = ENTRY_HOUR_START <= now_local.hour < ENTRY_HOUR_END
     mode = "🟢 АКТИВЕН (входы разрешены)" if in_window else "🌙 ВНЕ ОКНА ВХОДОВ"
+    if state.get("paused", False):
+        mode = "⏸ ПАУЗА (входы отключены)"
     msg = (
         f"🎯 <b>СЕССИЯ ЗАПУЩЕНА (Чемпион #0915)</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -121,15 +135,14 @@ def send_welcome(state):
         f"Открытых слотов: <b>{len(state['active'])}/{MAX_OPEN}</b>\n"
         f"Риск на сделку: {RISK_PCT*100:.1f}% (×{HEAT_SCALE} для 3-й в сторону)\n"
         f"Макс. плечо: {LEV_CAP}x | Монет в сканере: {TOP_N_COINS}\n"
-        f"Стратегии: BB2.5+RSI / 1D+4H EMA50 / Альт vs BTC / Европа\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"Команды: /status, /stats"
+        f"Команды: /status · /pause · /reset_all · /stop\n"
+        f"Или кнопки внизу 👇"
     )
     send_tg_message(msg)
 
 
 def check_heartbeat():
-    """Периодический пульс в 14:00, 18:00, 22:00 UTC+8 (не чаще, чем раз в 3ч)."""
     if not BOT_TOKEN or not CHAT_IDS:
         return
     try:
@@ -146,8 +159,9 @@ def check_heartbeat():
 
         total = state["stats"]["wins"] + state["stats"]["losses"]
         wr = (state["stats"]["wins"] / total * 100) if total > 0 else 0.0
+        paused_tag = " ⏸" if state.get("paused", False) else ""
         msg = (
-            f"💓 <b>ПУЛЬС СЕССИИ (Чемпион #0915)</b>\n"
+            f"💓 <b>ПУЛЬС СЕССИИ (Чемпион #0915){paused_tag}</b>\n"
             f"Время: {now_local.strftime('%H:%M')} UTC+8\n"
             f"Баланс: <b>{state['deposit']:.2f}$</b>\n"
             f"Винрейт: {wr:.1f}% (W:{state['stats']['wins']} / L:{state['stats']['losses']})\n"
@@ -163,7 +177,6 @@ def check_heartbeat():
 
 
 def send_status_reply(state, chat_id):
-    """Ответ на /status или /stats."""
     try:
         exchange = ccxt.bingx({"enableRateLimit": True, "options": {"defaultType": "swap"}})
         exchange.load_markets()
@@ -171,13 +184,14 @@ def send_status_reply(state, chat_id):
 
         total = state["stats"]["wins"] + state["stats"]["losses"]
         wr = (state["stats"]["wins"] / total * 100) if total > 0 else 0.0
+        paused_tag = "\n⏸ <b>ПАУЗА АКТИВНА</b> — новые входы отключены" if state.get("paused", False) else ""
         lines = [
             f"📊 <b>СТАТУС СЕССИИ (Чемпион #0915)</b>",
             f"━━━━━━━━━━━━━━━━━━━━",
             f"Баланс: <b>{state['deposit']:.2f}$</b>",
             f"Винрейт: {wr:.1f}% (W:{state['stats']['wins']} / L:{state['stats']['losses']})",
             f"PnL: {state['stats']['total_pnl']:+.2f}$",
-            f"Активных: <b>{len(state['active'])}/{MAX_OPEN}</b>",
+            f"Активных: <b>{len(state['active'])}/{MAX_OPEN}</b>{paused_tag}",
         ]
         if state["active"]:
             lines.append("")
@@ -205,7 +219,7 @@ def send_status_reply(state, chat_id):
 
 
 def check_tg_commands():
-    """Опрос getUpdates и обработка /status, /stats."""
+    """Опрос getUpdates и обработка команд и кнопок."""
     if not BOT_TOKEN or not CHAT_IDS:
         return
     try:
@@ -221,6 +235,8 @@ def check_tg_commands():
             return
 
         to_reply = []
+        stop_requested = False
+
         for upd in updates:
             state["last_update_id"] = upd["update_id"]
             msg = upd.get("message", {})
@@ -229,14 +245,47 @@ def check_tg_commands():
             text = (msg.get("text") or "").strip()
             if user_id not in ALLOWED_IDS_SET:
                 continue
-            if text.startswith("/status") or text.startswith("/stats"):
-                to_reply.append(chat_id)
 
-        # Сначала сохраняем last_update_id, чтобы не задублировать при ошибке
+            if text in ("/status", "/stats", "📊 Статус"):
+                to_reply.append(chat_id)
+            elif text in ("/pause", "/resume", "⏸ Пауза / Старт"):
+                state["paused"] = not bool(state.get("paused", False))
+                if state["paused"]:
+                    st_txt = "⏸ <b>ПОСТАВЛЕН НА ПАУЗУ</b>\nНовые сделки не открываются. Сопровождение активных продолжается."
+                else:
+                    st_txt = "▶️ <b>СНЯТ С ПАУЗЫ</b>\nРабота продолжается."
+                send_tg_message(st_txt, chat_ids=[chat_id])
+            elif text in ("/reset_all", "🔄 Сброс (10$)"):
+                state = {
+                    "deposit": START_DEPOSIT,
+                    "active": [],
+                    "history": [],
+                    "cooldown": {},
+                    "stats": {"wins": 0, "losses": 0, "total_pnl": 0.0},
+                    "last_update_id": upd["update_id"],
+                    "last_heartbeat_ts": 0,
+                    "paused": False,
+                }
+                send_tg_message(
+                    f"🔄 <b>ПОЛНЫЙ СБРОС ВЫПОЛНЕН</b>\nБаланс: <b>{START_DEPOSIT:.2f}$</b>, сделки и статистика очищены.",
+                    chat_ids=[chat_id]
+                )
+            elif text in ("/stop", "🛑 Стоп сессии"):
+                stop_requested = True
+                send_tg_message(
+                    "🛑 <b>СЕССИЯ ОСТАНОВЛЕНА ПО КОМАНДЕ /stop</b>\nСостояние сохранено в кэш.",
+                    chat_ids=[chat_id]
+                )
+
         save_state(state)
 
         for chat_id in to_reply:
             send_status_reply(state, chat_id)
+
+        if stop_requested:
+            print("[STOP] Получена команда остановки из Telegram. Завершение процесса...")
+            save_state(state)
+            os._exit(0)
     except Exception as e:
         print(f"Ошибка проверки команд TG: {e}")
 
@@ -472,6 +521,12 @@ def run_bot():
 
     state["active"] = still_active
 
+    # === ПРОВЕРКА ПАУЗЫ (перед поиском новых сигналов) ===
+    if state.get("paused", False):
+        print("Бот на паузе (/pause). Новые входы отключены.")
+        save_state(state)
+        return
+
     # 2. ПОИСК НОВЫХ СИГНАЛОВ (СТРОГО В ОКНЕ 14:00 - 23:00 UTC+8)
     if not (ENTRY_HOUR_START <= now_local.hour < ENTRY_HOUR_END):
         print(f"Вне окна торговли ({now_local.hour}:00 UTC+8). Новые входы отключены.")
@@ -541,25 +596,21 @@ def run_bot():
 
         direction, sl, rr1, rr2, max_b, strat_label = None, 0.0, 1.0, 2.6, 60, ""
 
-        # 1. Контртренд BB 2.5 + RSI во флэте (1H)
         if (not btc_bear) and adx1 <= 24.0 and rsi1 <= 25.0 and c1 < float(sig["bb25_dn"]) and vr1 >= 1.5:
             direction, sl, max_b, strat_label = "LONG", entry - 2.0 * atr1, 24, "Флэт BB2.5 + RSI"
         elif (not btc_bull) and adx1 <= 24.0 and rsi1 >= 75.0 and c1 > float(sig["bb25_up"]) and vr1 >= 1.5:
             direction, sl, max_b, strat_label = "SHORT", entry + 2.0 * atr1, 24, "Флэт BB2.5 + RSI"
 
-        # 2. Тренд 1D + откат 4H EMA50
         elif is_4h_close and bd_up and btc_bull and adx4 >= 23.0 and float(h4["low"]) <= float(h4["e50"]) and c4 > float(h4["e50"]):
             direction, sl, rr1, rr2, max_b, strat_label = "LONG", entry - 2.2 * atr4, 1.2, 2.8, 120, "Тренд 1D + откат 4H EMA50"
         elif is_4h_close and bd_dn and btc_bear and adx4 >= 23.0 and float(h4["high"]) >= float(h4["e50"]) and c4 < float(h4["e50"]):
             direction, sl, rr1, rr2, max_b, strat_label = "SHORT", entry + 2.2 * atr4, 1.2, 2.8, 120, "Тренд 1D + откат 4H EMA50"
 
-        # 3. Догоняющие альты vs BTC
         elif btc_bull and btc_r24 >= 0.022 and (float(sig["ret24"]) - btc_r24) <= -0.018 and c1 > float(sig["e20"]) and vr1 >= 1.4 and adx1 >= 24.0:
             direction, sl, max_b, strat_label = "LONG", entry - 2.0 * atr1, 36, "Догоняющий альт vs BTC"
         elif btc_bear and btc_r24 <= -0.025 and (float(sig["ret24"]) - btc_r24) >= 0.020 and c1 < float(sig["e20"]) and vr1 >= 1.5 and adx1 >= 25.0:
             direction, sl, max_b, strat_label = "SHORT", entry + 2.0 * atr1, 36, "Догоняющий альт SHORT vs BTC"
 
-        # 4. Пробой открытия Европы
         elif now_local.hour in (15, 16) and btc_bull and c1 > float(sig["r6_hi"]) and vr1 >= 1.35 and adx1 >= 25.0:
             direction, sl, max_b, strat_label = "LONG", entry - 2.0 * atr1, 16, "Пробой открытия Европы"
 
@@ -630,12 +681,9 @@ if __name__ == "__main__":
     print(f"[BOOT] BOT_TOKEN={'SET' if BOT_TOKEN else 'MISSING'}, "
           f"CHAT_IDS={CHAT_IDS}, STATE={STATE_FILE}")
 
-    # Приветствие при старте сессии (до входа в while True)
     try:
         init_state = load_state()
         send_welcome(init_state)
-        # Помечаем момент старта как последний heartbeat — чтобы не дублировать
-        # пульс сразу же, если запуск попал на 14:00/18:00/22:00
         init_state["last_heartbeat_ts"] = int(datetime.now(timezone.utc).timestamp() * 1000)
         save_state(init_state)
     except Exception as e:
