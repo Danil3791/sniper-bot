@@ -69,7 +69,7 @@ def send_tg_message(text, photo_buf=None):
     try:
         if photo_buf is not None:
             photo_buf.seek(0)
-            url = f"https://telegram.org{TG_TOKEN}/sendPhoto"
+            url = f"https://api.telegram.org/bot{TG_TOKEN}/sendPhoto"
             requests.post(
                 url,
                 data={"chat_id": TG_CHAT_ID, "caption": text, "parse_mode": "HTML"},
@@ -77,7 +77,7 @@ def send_tg_message(text, photo_buf=None):
                 timeout=20
             )
         else:
-            url = f"https://telegram.org{TG_TOKEN}/sendMessage"
+            url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
             requests.post(
                 url,
                 data={"chat_id": TG_CHAT_ID, "text": text, "parse_mode": "HTML"},
@@ -111,6 +111,7 @@ def calc_adx(h, l, c, n=14):
     ndi = 100.0 * ndm.ewm(alpha=1/n, min_periods=n, adjust=False).mean() / atr.replace(0, np.nan)
     dx = 100.0 * (pdi - ndi).abs() / (pdi + ndi).replace(0, np.nan)
     return dx.ewm(alpha=1/n, min_periods=n, adjust=False).mean().fillna(0.0)
+
 def render_signal_chart(df_plot, symbol, direction, entry, sl, tp1, tp2, strategy_name):
     buf = io.BytesIO()
     fig = None
@@ -189,6 +190,7 @@ def get_liquid_universe(exchange):
     ranked.sort(reverse=True)
     top_syms = [s for _, s in ranked[:TOP_N_COINS] if s != "BTC/USDT:USDT"]
     return ["BTC/USDT:USDT"] + top_syms
+
 def run_bot():
     now_local = datetime.now(LOCAL_TZ)
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
