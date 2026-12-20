@@ -42,7 +42,6 @@ ENTRY_HOUR_END = 23
 
 SCAN_INTERVAL_SEC = 300
 TG_POLL_SEC = 5
-HEARTBEAT_HOURS = [14, 18, 22]
 
 def load_state():
     if os.path.exists(STATE_FILE):
@@ -51,7 +50,6 @@ def load_state():
                 data = json.load(f)
             data.setdefault("paused", False)
             data.setdefault("last_update_id", 0)
-            data.setdefault("last_heartbeat_ts", 0)
             return data
         except Exception:
             pass
@@ -62,7 +60,6 @@ def load_state():
         "cooldown": {},
         "stats": {"wins": 0, "losses": 0, "total_pnl": 0.0},
         "last_update_id": 0,
-        "last_heartbeat_ts": 0,
         "paused": False,
     }
 
@@ -136,35 +133,6 @@ def send_welcome(state, chat_id):
         f"Нажмите <b>📊 Статус</b> внизу для проверки позиций.{admin_line}"
     )
     send_tg_message(msg, chat_ids=[chat_id])
-
-def check_heartbeat():
-    if not BOT_TOKEN or not CHAT_IDS:
-        return
-    try:
-        now_local = datetime.now(LOCAL_TZ)
-        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        state = load_state()
-        if now_local.hour not in HEARTBEAT_HOURS:
-            return
-        last_hb = int(state.get("last_heartbeat_ts", 0))
-        if now_ms - last_hb < 3 * 3_600_000:
-            return
-        total = state["stats"]["wins"] + state["stats"]["losses"]
-        wr = (state["stats"]["wins"] / total * 100) if total > 0 else 0.0
-        paused_tag = " ⏸" if state.get("paused", False) else ""
-        msg = (
-            f"💓 <b>ПУЛЬС СЕССИИ{paused_tag}</b>\n"
-            f"Время: {now_local.strftime('%H:%M')} UTC+8\n"
-            f"Баланс: <b>{state['deposit']:.2f}$</b>\n"
-            f"Винрейт: {wr:.1f}% (W:{state['stats']['wins']} / L:{state['stats']['losses']})\n"
-            f"PnL: {state['stats']['total_pnl']:+.2f}$\n"
-            f"Активных: {len(state['active'])}/{MAX_OPEN}"
-        )
-        send_tg_message(msg)
-        state["last_heartbeat_ts"] = now_ms
-        save_state(state)
-    except Exception as e:
-        print(f"Ошибка heartbeat: {e}")
 
 def send_status_reply(state, chat_id):
     try:
@@ -244,7 +212,6 @@ def check_tg_commands():
                         "cooldown": {},
                         "stats": {"wins": 0, "losses": 0, "total_pnl": 0.0},
                         "last_update_id": upd["update_id"],
-                        "last_heartbeat_ts": 0,
                         "paused": False,
                     }
                     send_tg_message(f"🔄 <b>ПОЛНЫЙ СБРОС ВЫПОЛНЕН</b>\nБаланс: <b>{START_DEPOSIT:.2f}$</b>.", chat_ids=[chat_id])
@@ -612,10 +579,6 @@ if __name__ == "__main__":
             run_bot()
         except Exception as e:
             print(f"[LOOP] Ошибка run_bot: {e}")
-        try:
-            check_heartbeat()
-        except Exception as e:
-            print(f"[LOOP] Ошибка heartbeat: {e}")
 
         polls = max(1, SCAN_INTERVAL_SEC // TG_POLL_SEC)
         for _ in range(polls):
