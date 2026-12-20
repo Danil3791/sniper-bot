@@ -90,6 +90,7 @@ def get_keyboard_for_user(chat_id):
         "keyboard": [[{"text": "📊 Статус"}]],
         "resize_keyboard": True
     }
+
 def send_tg_message(text, photo_buf=None, chat_ids=None):
     targets = chat_ids if chat_ids is not None else CHAT_IDS
     if not BOT_TOKEN or not targets:
@@ -100,7 +101,7 @@ def send_tg_message(text, photo_buf=None, chat_ids=None):
             kb = json.dumps(get_keyboard_for_user(chat_id), ensure_ascii=False)
             if photo_buf is not None:
                 photo_buf.seek(0)
-                url = f"https://telegram.org{BOT_TOKEN}/sendPhoto"
+                url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
                 requests.post(
                     url,
                     data={"chat_id": chat_id, "caption": text, "parse_mode": "HTML", "reply_markup": kb},
@@ -108,7 +109,7 @@ def send_tg_message(text, photo_buf=None, chat_ids=None):
                     timeout=20
                 )
             else:
-                url = f"https://telegram.org{BOT_TOKEN}/sendMessage"
+                url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
                 requests.post(
                     url,
                     data={"chat_id": chat_id, "text": text, "parse_mode": "HTML", "reply_markup": kb},
@@ -196,13 +197,14 @@ def send_status_reply(state, chat_id):
         send_tg_message("\n".join(lines), chat_ids=[chat_id])
     except Exception as e:
         print(f"Ошибка status reply: {e}")
+
 def check_tg_commands():
     if not BOT_TOKEN or not CHAT_IDS:
         return
     try:
         state = load_state()
         offset = int(state.get("last_update_id", 0)) + 1
-        url = f"https://telegram.org{BOT_TOKEN}/getUpdates"
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates"
         r = requests.get(url, params={"offset": offset, "timeout": 0, "limit": 15}, timeout=10)
         data = r.json()
         if not data.get("ok"):
@@ -288,6 +290,7 @@ def calc_adx(h, l, c, n=14):
     ndi = 100.0 * ndm.ewm(alpha=1/n, min_periods=n, adjust=False).mean() / atr.replace(0, np.nan)
     dx = 100.0 * (pdi - ndi).abs() / (pdi + ndi).replace(0, np.nan)
     return dx.ewm(alpha=1/n, min_periods=n, adjust=False).mean().fillna(0.0)
+
 def render_signal_chart(df_plot, symbol, direction, entry, sl, tp1, tp2, strategy_name):
     buf = io.BytesIO()
     fig = None
@@ -593,7 +596,7 @@ if __name__ == "__main__":
     try:
         init_state = load_state()
         if BOT_TOKEN:
-            r_init = requests.get(f"https://telegram.org{BOT_TOKEN}/getUpdates", params={"offset": -1, "timeout": 0}, timeout=10).json()
+            r_init = requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates", params={"offset": -1, "timeout": 0}, timeout=10).json()
             if r_init.get("ok") and r_init.get("result"):
                 init_state["last_update_id"] = r_init["result"][-1]["update_id"]
         save_state(init_state)
