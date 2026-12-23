@@ -43,6 +43,7 @@ ENTRY_HOUR_END = 23
 SCAN_INTERVAL_SEC = 300
 TG_POLL_SEC = 5
 
+
 def load_state():
     if os.path.exists(STATE_FILE):
         try:
@@ -63,6 +64,7 @@ def load_state():
         "paused": False,
     }
 
+
 def save_state(state):
     tmp_fd, tmp_path = tempfile.mkstemp(dir=".", prefix="state_", suffix=".tmp")
     try:
@@ -73,6 +75,7 @@ def save_state(state):
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
         raise
+
 
 def get_keyboard_for_user(chat_id):
     if chat_id == ADMIN_ID:
@@ -87,6 +90,7 @@ def get_keyboard_for_user(chat_id):
         "keyboard": [[{"text": "📊 Статус"}]],
         "resize_keyboard": True
     }
+
 
 def send_tg_message(text, photo_buf=None, chat_ids=None):
     targets = chat_ids if chat_ids is not None else CHAT_IDS
@@ -115,6 +119,7 @@ def send_tg_message(text, photo_buf=None, chat_ids=None):
         except Exception as e:
             print(f"Ошибка отправки в Telegram ({chat_id}): {e}")
 
+
 def send_welcome(state, chat_id):
     now_local = datetime.now(LOCAL_TZ)
     in_window = ENTRY_HOUR_START <= now_local.hour < ENTRY_HOUR_END
@@ -133,6 +138,7 @@ def send_welcome(state, chat_id):
         f"Нажмите <b>📊 Статус</b> внизу для проверки позиций.{admin_line}"
     )
     send_tg_message(msg, chat_ids=[chat_id])
+
 
 def send_status_reply(state, chat_id):
     try:
@@ -165,6 +171,7 @@ def send_status_reply(state, chat_id):
         send_tg_message("\n".join(lines), chat_ids=[chat_id])
     except Exception as e:
         print(f"Ошибка status reply: {e}")
+
 
 def check_tg_commands():
     if not BOT_TOKEN or not CHAT_IDS:
@@ -229,11 +236,13 @@ def check_tg_commands():
             print("[STOP] Получена команда остановки от админа. Завершение процесса...")
             save_state(state)
             os._exit(0)
-    except Exception as e:
-        print(f"Ошибка проверки команд TG: {e}")
+    except Exception:
+        pass
+
 
 def calc_ema(s, n):
     return s.ewm(span=n, adjust=False).mean()
+
 
 def calc_rsi(s, n=14):
     d = s.diff()
@@ -243,10 +252,12 @@ def calc_rsi(s, n=14):
     rsi = 100.0 - 100.0 / (1.0 + rs)
     return rsi.mask((l == 0) & (g > 0), 100.0).fillna(50.0)
 
+
 def calc_atr(h, l, c, n=14):
     pc = c.shift(1)
     tr = pd.concat([h - l, (h - pc).abs(), (l - pc).abs()], axis=1).max(axis=1)
     return tr.ewm(alpha=1/n, min_periods=n, adjust=False).mean()
+
 
 def calc_adx(h, l, c, n=14):
     up, dn = h.diff(), -l.diff()
@@ -257,6 +268,7 @@ def calc_adx(h, l, c, n=14):
     ndi = 100.0 * ndm.ewm(alpha=1/n, min_periods=n, adjust=False).mean() / atr.replace(0, np.nan)
     dx = 100.0 * (pdi - ndi).abs() / (pdi + ndi).replace(0, np.nan)
     return dx.ewm(alpha=1/n, min_periods=n, adjust=False).mean().fillna(0.0)
+
 
 def render_signal_chart(df_plot, symbol, direction, entry, sl, tp1, tp2, strategy_name):
     buf = io.BytesIO()
@@ -290,6 +302,7 @@ def render_signal_chart(df_plot, symbol, direction, entry, sl, tp1, tp2, strateg
         if fig is not None:
             plt.close(fig)
 
+
 def fetch_ohlcv_safe(exchange, symbol, timeframe="1h", limit=260):
     try:
         raw = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
@@ -300,6 +313,7 @@ def fetch_ohlcv_safe(exchange, symbol, timeframe="1h", limit=260):
         return df.iloc[:-1].reset_index(drop=True)
     except Exception:
         return None
+
 
 def build_4h_and_1d(df1):
     h4_ms, d1_ms = 14_400_000, 86_400_000
@@ -314,6 +328,7 @@ def build_4h_and_1d(df1):
     dfd = dfd[dfd["n"] == 24].drop(columns="n").reset_index().rename(columns={"bar": "ts"})
     return df4, dfd
 
+
 def get_liquid_universe(exchange):
     markets = exchange.load_markets()
     tickers = exchange.fetch_tickers()
@@ -321,12 +336,20 @@ def get_liquid_universe(exchange):
     for sym, m in markets.items():
         if not m.get("swap") or m.get("quote") != "USDT" or not m.get("active", True) or not sym.isascii():
             continue
-        q_vol = float(tickers.get(sym, {}).get("quoteVolume") or 0.0)
+        t = tickers.get(sym, {})
+        q_vol = float(t.get("quoteVolume") or 0.0)
+        if q_vol <= 0:
+            q_vol = float(t.get("baseVolume") or 0.0) * float(t.get("last") or 0.0)
+        if q_vol <= 0:
+            info = t.get("info") or {}
+            q_vol = float(info.get("quoteVolume") or info.get("volume") or 0.0)
         if q_vol > 0:
             ranked.append((q_vol, sym))
     ranked.sort(reverse=True)
     top_syms = [s for _, s in ranked[:TOP_N_COINS] if s != "BTC/USDT:USDT"]
+    print(f"Монет в сканере: {len(top_syms)} альтов + BTC")
     return ["BTC/USDT:USDT"] + top_syms
+
 
 def run_bot():
     now_local = datetime.now(LOCAL_TZ)
@@ -347,6 +370,7 @@ def run_bot():
             if df1 is not None and len(df1) >= 250:
                 market_data[sym] = df1
 
+    print(f"Загружено свечей: {len(market_data)}/{len(all_symbols)} монет")
     if "BTC/USDT:USDT" not in market_data:
         return
 
@@ -454,6 +478,7 @@ def run_bot():
     btc_bear = bool((btc4["close"].iloc[-1] < btc4["e50"].iloc[-1]) and (btc4["e50"].iloc[-1] < btc4["e50"].iloc[-4]))
     btc_r24 = float(btc1["close"].iloc[-1] / btc1["close"].iloc[-25] - 1.0)
     is_4h_close = (now_local.hour % 4 == 0 and now_local.minute < 15)
+    print(f"BTC режим: BULL={btc_bull}, BEAR={btc_bear}, 24h={btc_r24*100:+.2f}%, 4H_close={is_4h_close}")
 
     for pair in symbols:
         if pair == "BTC/USDT:USDT" or len(state["active"]) >= MAX_OPEN:
@@ -544,19 +569,20 @@ def run_bot():
 
         chart_buf = render_signal_chart(df1, pair, direction, entry, sl, tp1, tp2, strat_label)
         msg = (
-            f"🚀 <b>НОВЫЙ СИГНАЛ: {pair} ({direction})</b>\n"
-            f"Модуль: <i>{strat_label}</i>\n\n"
-            f"Вход: <code>{entry}</code>\n"
-            f"Стоп-лосс: <code>{sl}</code> (-{sl_pct:.2f}%)\n"
-            f"Тейк 1 (50% + БУ +0.25R): <code>{tp1}</code>\n"
-            f"Тейк 2 (50%): <code>{tp2}</code>\n\n"
-            f"Объём: <b>{pos:.2f}$</b> (Плечо: <b>{lev}x</b>, Риск: <b>{risk_usd:.2f}$</b>)\n"
-            f"Депозит: <b>{state['deposit']:.2f}$</b> | Слоты: {len(state['active'])}/{MAX_OPEN}"
+            f"🚀 НОВЫЙ СИГНАЛ: {pair} ({direction})\n"
+            f"Модуль: {strat_label}\n\n"
+            f"Вход: {entry}\n"
+            f"Стоп-лосс: {sl} (-{sl_pct:.2f}%)\n"
+            f"Тейк 1 (50% + БУ +0.25R): {tp1}\n"
+            f"Тейк 2 (50%): {tp2}\n\n"
+            f"Объём: {pos:.2f}$ (Плечо: {lev}x, Риск: {risk_usd:.2f}$)\n"
+            f"Депозит: {state['deposit']:.2f}$ | Слоты: {len(state['active'])}/{MAX_OPEN}"
         )
         send_tg_message(msg, chart_buf)
 
     save_state(state)
     print("Цикл сканирования завершён успешно.")
+
 
 if __name__ == "__main__":
     print(f"[BOOT] Тихий старт. ADMIN_ID={ADMIN_ID}, CHAT_IDS={CHAT_IDS}")
