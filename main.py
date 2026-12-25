@@ -51,6 +51,7 @@ def load_state():
                 data = json.load(f)
             data.setdefault("paused", False)
             data.setdefault("last_update_id", 0)
+            data.setdefault("last_4h_ts", 0)
             return data
         except Exception:
             pass
@@ -61,6 +62,7 @@ def load_state():
         "cooldown": {},
         "stats": {"wins": 0, "losses": 0, "total_pnl": 0.0},
         "last_update_id": 0,
+        "last_4h_ts": 0,
         "paused": False,
     }
 
@@ -219,6 +221,7 @@ def check_tg_commands():
                         "cooldown": {},
                         "stats": {"wins": 0, "losses": 0, "total_pnl": 0.0},
                         "last_update_id": upd["update_id"],
+                        "last_4h_ts": 0,
                         "paused": False,
                     }
                     send_tg_message(f"🔄 <b>ПОЛНЫЙ СБРОС ВЫПОЛНЕН</b>\nБаланс: <b>{START_DEPOSIT:.2f}$</b>.", chat_ids=[chat_id])
@@ -477,7 +480,11 @@ def run_bot():
     btc_bull = bool((btc4["close"].iloc[-1] > btc4["e50"].iloc[-1]) and (btc4["e50"].iloc[-1] > btc4["e50"].iloc[-4]))
     btc_bear = bool((btc4["close"].iloc[-1] < btc4["e50"].iloc[-1]) and (btc4["e50"].iloc[-1] < btc4["e50"].iloc[-4]))
     btc_r24 = float(btc1["close"].iloc[-1] / btc1["close"].iloc[-25] - 1.0)
-    is_4h_close = (now_local.hour % 4 == 0 and now_local.minute < 15)
+
+    # === ФИКС №1: is_4h_close по фактическому закрытию новой 4H-свечи BTC ===
+    latest_4h_ts = int(btc4["ts"].iloc[-1])
+    is_4h_close = (latest_4h_ts > int(state.get("last_4h_ts", 0)))
+
     print(f"BTC режим: BULL={btc_bull}, BEAR={btc_bear}, 24h={btc_r24*100:+.2f}%, 4H_close={is_4h_close}")
 
     for pair in symbols:
@@ -569,17 +576,20 @@ def run_bot():
 
         chart_buf = render_signal_chart(df1, pair, direction, entry, sl, tp1, tp2, strat_label)
         msg = (
-            f"🚀 НОВЫЙ СИГНАЛ: {pair} ({direction})\n"
-            f"Модуль: {strat_label}\n\n"
-            f"Вход: {entry}\n"
-            f"Стоп-лосс: {sl} (-{sl_pct:.2f}%)\n"
-            f"Тейк 1 (50% + БУ +0.25R): {tp1}\n"
-            f"Тейк 2 (50%): {tp2}\n\n"
-            f"Объём: {pos:.2f}$ (Плечо: {lev}x, Риск: {risk_usd:.2f}$)\n"
-            f"Депозит: {state['deposit']:.2f}$ | Слоты: {len(state['active'])}/{MAX_OPEN}"
+            f"🚀 <b>НОВЫЙ СИГНАЛ: {pair} ({direction})</b>\n"
+            f"Модуль: <i>{strat_label}</i>\n\n"
+            f"Вход: <code>{entry}</code>\n"
+            f"Стоп-лосс: <code>{sl}</code> (-{sl_pct:.2f}%)\n"
+            f"Тейк 1 (50% + БУ +0.25R): <code>{tp1}</code>\n"
+            f"Тейк 2 (50%): <code>{tp2}</code>\n\n"
+            f"Объём: <b>{pos:.2f}$</b> (Плечо: <b>{lev}x</b>, Риск: <b>{risk_usd:.2f}$</b>)\n"
+            f"Депозит: <b>{state['deposit']:.2f}$</b> | Слоты: {len(state['active'])}/{MAX_OPEN}"
         )
         send_tg_message(msg, chart_buf)
 
+    # === ФИКС №2: зафиксировать проверенную 4H-свечу, чтобы не сработать на ней дважды ===
+    if is_4h_close:
+        state["last_4h_ts"] = latest_4h_ts
     save_state(state)
     print("Цикл сканирования завершён успешно.")
 
